@@ -231,11 +231,26 @@ export class InventarioController {
 
     const createdProductIds: string[] = [];
     const stockInicial = dto.stockInicial ?? 1;
+    const colorClean = formatearColorEstandar(dto.color);
+
+    // Si no se envió foto explícita para este color, heredar la foto si ya existe alguna variante con este color en el modelo
+    let effectiveColorImage = dto.imageUrl ?? null;
+    if (!effectiveColorImage) {
+      const existingSameColor = await this.prisma.product.findFirst({
+        where: {
+          modelId,
+          color: { equals: colorClean, mode: 'insensitive' },
+          imageUrl: { not: null },
+        },
+        select: { imageUrl: true },
+      });
+      if (existingSameColor?.imageUrl) {
+        effectiveColorImage = existingSameColor.imageUrl;
+      }
+    }
 
     for (const serieConfig of seriesConfigs) {
       const serieVO = Serie.create(serieConfig.nombre);
-
-      const colorClean = formatearColorEstandar(dto.color);
       const colorSuffix = colorClean.substring(0, 3).toUpperCase();
       const serieSuffix = serieConfig.nombre.substring(0, 3).toUpperCase();
       const siglaSuffix = supplierSigla ? `-${supplierSigla}` : '';
@@ -288,7 +303,7 @@ export class InventarioController {
         modelId,
         code,
         colorClean,
-        dto.imageUrl ?? null,
+        effectiveColorImage,
         Money.create(finalCostPrice),
         Money.create(finalSalePrice),
         serieVO,
@@ -1140,15 +1155,21 @@ export class InventarioController {
         }
       });
 
-      // 2. Extraer colores únicos para este proveedor (o del modelo si el proveedor aún no tiene variantes)
-      const sourceProdsForColors = prodsDeEsteProveedor.length > 0 ? prodsDeEsteProveedor : existingProducts;
+      // 2. Extraer colores únicos y resolver la foto: primero foto propia de este taller; si no tiene, heredar la foto del modelo
+      const allUniqueColors = new Set<string>();
+      existingProducts.forEach((p) => allUniqueColors.add(p.color.trim()));
+      prodsDeEsteProveedor.forEach((p) => allUniqueColors.add(p.color.trim()));
+
       const colorMap = new Map<string, { imageUrl: string | null }>();
-      for (const p of sourceProdsForColors) {
-        const cClean = p.color.trim();
-        const existing = colorMap.get(cClean);
-        if (!existing || (!existing.imageUrl && p.imageUrl)) {
-          colorMap.set(cClean, { imageUrl: p.imageUrl });
-        }
+      for (const cClean of allUniqueColors) {
+        const supProdWithImg = prodsDeEsteProveedor.find(
+          (p) => p.color.trim().toLowerCase() === cClean.toLowerCase() && p.imageUrl,
+        );
+        const modelProdWithImg = existingProducts.find(
+          (p) => p.color.trim().toLowerCase() === cClean.toLowerCase() && p.imageUrl,
+        );
+        const resolvedImg = supProdWithImg?.imageUrl || modelProdWithImg?.imageUrl || null;
+        colorMap.set(cClean, { imageUrl: resolvedImg });
       }
 
       // 3. Cargar las configuraciones de series seleccionadas
@@ -1248,9 +1269,13 @@ export class InventarioController {
                   salePrice: saleVal,
                 }),
                 ...(finalSupplierId !== undefined && { supplierId: finalSupplierId }),
+                ...((!prodExistente.imageUrl && colorData.imageUrl) && { imageUrl: colorData.imageUrl }),
               },
             });
             prodExistente.serieId = serieConfig.id;
+            if (!prodExistente.imageUrl && colorData.imageUrl) {
+              prodExistente.imageUrl = colorData.imageUrl;
+            }
 
             // Asegurar que existan las tallas válidas de la serie, PRESERVANDO el stock físico real existente
             for (const t of tallasValidas) {
@@ -1914,35 +1939,70 @@ export class InventarioController {
         });
       }
 
-      // Regla: si una serie de un color tiene foto, todas las demás series del mismo color Y MISMO PROVEEDOR la heredan por defecto
-      if (dto.imageUrl) {
-        const effectiveSup = targetSup || parentModel?.supplierId || null;
-        const supCondition: any = effectiveSup
-          ? (parentModel?.supplierId && effectiveSup === parentModel.supplierId
-            ? { OR: [{ supplierId: effectiveSup }, { supplierId: null }] }
-            : { supplierId: effectiveSup })
-          : { supplierId: null };
+      // Regla de cascada inteligente y protección de personalizaciones (override):
+      if (dto.imageUrl !== undefined) {
+        const newImg = dto.imageUrl;
+        const isPrimarySupplier = !targetSup || (parentModel?.supplierId && targetSup === parentModel.supplierId);
 
-        await tx.product.updateMany({
-          where: {
-            modelId: product.modelId,
-            color: { equals: targetColor, mode: 'insensitive' },
-            id: { not: id },
-            AND: [
-              supCondition,
-              {
-                OR: [
-                  { imageUrl: null },
-                  { imageUrl: '' },
-                  ...(oldImageUrl ? [{ imageUrl: oldImageUrl }] : []),
-                ],
-              },
-            ],
-          },
-          data: {
-            imageUrl: dto.imageUrl,
-          },
-        });
+        if (isPrimarySupplier) {
+          // ── ES EL TALLER PRINCIPAL (FOTO BASE DEL MODELO) ──
+          // 1. Actualizar todas las demás series del taller principal de este color
+          await tx.product.updateMany({
+            where: {
+              modelId: product.modelId,
+              color: { equals: targetColor, mode: 'insensitive' },
+              id: { not: id },
+              OR: [
+                { supplierId: targetSup },
+                { supplierId: null },
+                ...(parentModel?.supplierId ? [{ supplierId: parentModel.supplierId }] : []),
+              ],
+            },
+            data: { imageUrl: newImg },
+          });
+
+          // 2. Propagar a los demás talleres ÚNICAMENTE si no han sido personalizados
+          // (es decir, los que aún dependían de la foto previa del principal o estaban vacíos)
+          await tx.product.updateMany({
+            where: {
+              modelId: product.modelId,
+              color: { equals: targetColor, mode: 'insensitive' },
+              id: { not: id },
+              AND: [
+                {
+                  NOT: {
+                    OR: [
+                      { supplierId: targetSup },
+                      { supplierId: null },
+                      ...(parentModel?.supplierId ? [{ supplierId: parentModel.supplierId }] : []),
+                    ],
+                  },
+                },
+                {
+                  OR: [
+                    { imageUrl: null },
+                    { imageUrl: '' },
+                    ...(oldImageUrl ? [{ imageUrl: oldImageUrl }] : []),
+                  ],
+                },
+              ],
+            },
+            data: { imageUrl: newImg },
+          });
+        } else {
+          // ── ES UN TALLER SECUNDARIO (PERSONALIZACIÓN ESPECÍFICA) ──
+          // Aplica en cascada a todas las demás series de ESTE taller y ESTE color
+          await tx.product.updateMany({
+            where: {
+              modelId: product.modelId,
+              color: { equals: targetColor, mode: 'insensitive' },
+              supplierId: targetSup,
+              id: { not: id },
+            },
+            data: { imageUrl: newImg },
+          });
+          // Aislamiento total: no toca al taller principal ni a otros talleres
+        }
       }
 
       // Si se asignó un taller o proveedor específico a la variante, agregarlo a los alternos del modelo si no está

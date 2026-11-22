@@ -25,6 +25,7 @@ export class InventarioQueryService {
           include: {
             supplier: true,
             tenant: { select: { id: true, name: true } },
+            products: { select: { id: true, color: true, imageUrl: true, supplierId: true } },
           },
         },
         supplier: true,
@@ -94,6 +95,7 @@ export class InventarioQueryService {
           include: {
             supplier: true,
             tenant: { select: { id: true, name: true } },
+            products: { select: { id: true, color: true, imageUrl: true, supplierId: true } },
           },
         },
         supplier: true,
@@ -132,6 +134,7 @@ export class InventarioQueryService {
           include: {
             supplier: true,
             tenant: { select: { id: true, name: true } },
+            products: { select: { id: true, color: true, imageUrl: true, supplierId: true } },
           },
         },
         supplier: true,
@@ -174,6 +177,7 @@ export class InventarioQueryService {
           include: {
             supplier: true,
             tenant: { select: { id: true, name: true } },
+            products: { select: { id: true, color: true, imageUrl: true, supplierId: true } },
           },
         },
         supplier: true,
@@ -467,7 +471,7 @@ export class InventarioQueryService {
       } catch {}
     }
 
-    let fotoUrl = record.imageUrl || null;
+    let fotoUrl = (record.imageUrl && typeof record.imageUrl === 'string' && record.imageUrl.trim() !== '' && record.imageUrl !== 'null') ? record.imageUrl.trim() : null;
     if (!fotoUrl && mdl?.products && Array.isArray(mdl.products)) {
       // Regla: si una serie de un color tiene foto, las demás series del mismo color Y MISMO PROVEEDOR la heredan por defecto
       const targetSup = record.supplierId || mdl.supplierId || null;
@@ -475,18 +479,18 @@ export class InventarioQueryService {
         (sp: any) =>
           sp.color?.trim().toUpperCase() === record.color?.trim().toUpperCase() &&
           (sp.supplierId || mdl.supplierId || null) === targetSup &&
-          sp.imageUrl,
+          sp.imageUrl && typeof sp.imageUrl === 'string' && sp.imageUrl.trim() !== '' && sp.imageUrl !== 'null',
       );
       // Fallback secundario si no hay foto explícita para ese proveedor específico
       if (!sibling) {
         sibling = mdl.products.find(
           (sp: any) =>
             sp.color?.trim().toUpperCase() === record.color?.trim().toUpperCase() &&
-            sp.imageUrl,
+            sp.imageUrl && typeof sp.imageUrl === 'string' && sp.imageUrl.trim() !== '' && sp.imageUrl !== 'null',
         );
       }
       if (sibling?.imageUrl) {
-        fotoUrl = sibling.imageUrl;
+        fotoUrl = sibling.imageUrl.trim();
       }
     }
 
@@ -505,7 +509,7 @@ export class InventarioQueryService {
       precioCosto: fifoData?.costosActivos?.get(record.id) ?? Number(record.costPrice),
       ultimoCostoLote: fifoData?.ultimosCostos?.get(record.id) ?? Number(record.costPrice),
       precioVenta: Number(record.salePrice),
-      supplierId: record.supplierId || mdl?.supplierId || null,
+      supplierId: variantSupplier?.id || record.supplierId || mdl?.supplierId || null,
       supplier: variantSupplier
         ? {
             id: variantSupplier.id,
