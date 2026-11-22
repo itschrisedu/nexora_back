@@ -58,16 +58,38 @@ export class AumentarStockHandler {
     // 2. Resolver la tallaId exacta en la base de datos
     let matchedTallaId: string | null = null;
 
-    // a) Coincidencia directa en stockByTalla
+    // Determinar el número de talla solicitado (si viene como número o UUID)
+    let requestedNumero: number | null = !isNaN(Number(targetTallaId)) ? Number(targetTallaId) : null;
+    if (requestedNumero === null) {
+      const inSerie = productRecord.serie?.tallas?.find((t) => t.id === targetTallaId);
+      if (inSerie?.numero) {
+        requestedNumero = inSerie.numero;
+      } else {
+        const inStock = productRecord.stockByTalla.find((s) => s.tallaId === targetTallaId);
+        if (inStock?.talla?.numero) {
+          requestedNumero = inStock.talla.numero;
+        } else {
+          const globalTalla = await this.prisma.tallaConfig.findUnique({
+            where: { id: targetTallaId },
+            select: { numero: true },
+          });
+          if (globalTalla?.numero) {
+            requestedNumero = globalTalla.numero;
+          }
+        }
+      }
+    }
+
+    // a) Coincidencia directa por tallaId en stockByTalla existente
     const directMatch = productRecord.stockByTalla.find((s) => s.tallaId === targetTallaId);
     if (directMatch) {
       matchedTallaId = directMatch.tallaId;
     }
 
-    // b) Coincidencia por número en stockByTalla
-    if (!matchedTallaId) {
+    // b) Coincidencia por número en stockByTalla existente (GARANTIZA SUMAR AL STOCK EXISTENTE)
+    if (!matchedTallaId && requestedNumero !== null) {
       const matchByNum = productRecord.stockByTalla.find(
-        (s) => String(s.talla?.numero) === String(targetTallaId),
+        (s) => s.talla?.numero === requestedNumero,
       );
       if (matchByNum) {
         matchedTallaId = matchByNum.tallaId;
@@ -77,7 +99,7 @@ export class AumentarStockHandler {
     // c) Coincidencia en la serie del producto
     if (!matchedTallaId && productRecord.serie?.tallas) {
       const matchInSerie = productRecord.serie.tallas.find(
-        (t) => String(t.numero) === String(targetTallaId) || t.id === targetTallaId,
+        (t) => (requestedNumero !== null && t.numero === requestedNumero) || t.id === targetTallaId,
       );
       if (matchInSerie) {
         matchedTallaId = matchInSerie.id;
@@ -86,24 +108,31 @@ export class AumentarStockHandler {
 
     // d) Búsqueda global en cualquier TallaConfig (por ID o número)
     if (!matchedTallaId) {
-      const isNum = !isNaN(Number(targetTallaId));
-      const globalTalla = await this.prisma.tallaConfig.findFirst({
-        where: isNum
-          ? { OR: [{ id: targetTallaId }, { numero: Number(targetTallaId) }] }
-          : { id: targetTallaId },
-      });
-      if (globalTalla) {
-        matchedTallaId = globalTalla.id;
-      } else if (isNum) {
-        const defaultSerie = productRecord.serie || (await this.prisma.seriesConfig.findFirst());
-        if (defaultSerie) {
-          const nuevaTalla = await this.prisma.tallaConfig.create({
-            data: {
-              numero: Number(targetTallaId),
-              serieId: defaultSerie.id,
-            },
-          });
-          matchedTallaId = nuevaTalla.id;
+      if (requestedNumero !== null) {
+        const numVal = requestedNumero;
+        const globalTalla = await this.prisma.tallaConfig.findFirst({
+          where: { OR: [{ id: targetTallaId }, { numero: numVal }] },
+        });
+        if (globalTalla) {
+          matchedTallaId = globalTalla.id;
+        } else {
+          const defaultSerie = productRecord.serie || (await this.prisma.seriesConfig.findFirst());
+          if (defaultSerie) {
+            const nuevaTalla = await this.prisma.tallaConfig.create({
+              data: {
+                numero: numVal,
+                serieId: defaultSerie.id,
+              },
+            });
+            matchedTallaId = nuevaTalla.id;
+          }
+        }
+      } else {
+        const globalTalla = await this.prisma.tallaConfig.findUnique({
+          where: { id: targetTallaId },
+        });
+        if (globalTalla) {
+          matchedTallaId = globalTalla.id;
         }
       }
     }

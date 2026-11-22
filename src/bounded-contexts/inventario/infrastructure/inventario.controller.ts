@@ -455,13 +455,70 @@ export class InventarioController {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      // 1. Cargar datos del producto en BD para resolver tallas exactas
+      const pRecord = await tx.product.findUnique({
+        where: { id },
+        include: {
+          stockByTalla: { include: { talla: true } },
+          serie: { include: { tallas: true } },
+        },
+      });
+
       for (const item of dto.items) {
         if (!item.tallaId || !item.cantidad || item.cantidad <= 0) continue;
-        producto.aumentarStock(item.tallaId, item.cantidad);
+
+        // Determinar número de talla de item.tallaId
+        let itemNum: number | null = !isNaN(Number(item.tallaId)) ? Number(item.tallaId) : null;
+        if (itemNum === null) {
+          const inSerie = pRecord?.serie?.tallas?.find((t) => t.id === item.tallaId);
+          if (inSerie?.numero) {
+            itemNum = inSerie.numero;
+          } else {
+            const inStock = pRecord?.stockByTalla?.find((s) => s.tallaId === item.tallaId);
+            if (inStock?.talla?.numero) itemNum = inStock.talla.numero;
+          }
+        }
+
+        // Resolver targetTallaId existente por ID o por número (para sumar al stock existente)
+        let resolvedTallaId = item.tallaId;
+        const directStock = pRecord?.stockByTalla?.find((s) => s.tallaId === item.tallaId);
+        if (directStock) {
+          resolvedTallaId = directStock.tallaId;
+        } else if (itemNum !== null) {
+          const matchStockByNum = pRecord?.stockByTalla?.find((s) => s.talla?.numero === itemNum);
+          if (matchStockByNum) {
+            resolvedTallaId = matchStockByNum.tallaId;
+          } else if (pRecord?.serie?.tallas) {
+            const matchSerie = pRecord.serie.tallas.find((t) => t.numero === itemNum);
+            if (matchSerie) resolvedTallaId = matchSerie.id;
+          }
+        }
+
+        // Incrementar físicamente el stock en BD de forma atómica
+        await tx.stockByTalla.upsert({
+          where: {
+            productId_tallaId: {
+              productId: id,
+              tallaId: resolvedTallaId,
+            },
+          },
+          update: {
+            quantity: { increment: item.cantidad },
+          },
+          create: {
+            productId: id,
+            tallaId: resolvedTallaId,
+            quantity: item.cantidad,
+            reservedQuantity: 0,
+            minStock: 0,
+          },
+        });
+
+        // Registrar movimiento de inventario en la transacción
         await tx.stockMovement.create({
           data: {
             productId: id,
-            tallaId: item.tallaId,
+            tallaId: resolvedTallaId,
             type: MovimientoTipo.ENTRADA_MERCANCIA,
             quantity: item.cantidad,
             reason: dto.motivo,
@@ -473,7 +530,7 @@ export class InventarioController {
         // Registrar lote FIFO en la transacción
         await this.fifoService.registrarLoteEntrada({
           productId: id,
-          tallaId: item.tallaId,
+          tallaId: resolvedTallaId,
           cantidad: item.cantidad,
           precioCosto: finalUnitCost,
           origen: 'MANUAL_ENTRY',
@@ -481,9 +538,17 @@ export class InventarioController {
           tx,
         });
       }
-      await this.productoRepository.update(producto);
 
+      // Si cambió el precio o costo, actualizar datos del producto en BD
       if (costChanged || isUnderpriced) {
+        await tx.product.update({
+          where: { id },
+          data: {
+            costPrice: producto.costPrice.amount,
+            salePrice: producto.salePrice.amount,
+          },
+        });
+
         await this.fifoService.sincronizarHermanosMismoModelo({
           modelId: producto.modelId,
           sourceProductId: id,
@@ -1903,8 +1968,25 @@ export class InventarioController {
               productId: id,
               talla: { serieId: { not: targetSerieId } },
             },
-            select: { id: true },
+            include: { talla: true },
           });
+
+          // Si existían existencias en series anteriores, preservarlas y transferirlas a la serie activa
+          for (const as of alienStocks) {
+            if (as.quantity > 0 && as.talla?.numero) {
+              const targetTalla = await tx.tallaConfig.findFirst({
+                where: { serieId: targetSerieId, numero: as.talla.numero },
+              });
+              if (targetTalla) {
+                await tx.stockByTalla.upsert({
+                  where: { productId_tallaId: { productId: id, tallaId: targetTalla.id } },
+                  update: { quantity: { increment: as.quantity } },
+                  create: { productId: id, tallaId: targetTalla.id, quantity: as.quantity, reservedQuantity: 0, minStock: 0 },
+                });
+              }
+            }
+          }
+
           if (alienStocks.length > 0) {
             await tx.stockByTalla.deleteMany({
               where: { id: { in: alienStocks.map((as: any) => as.id) } },
@@ -1940,11 +2022,27 @@ export class InventarioController {
 
           if (!targetTallaId) continue;
 
+          // Buscar la fila de stock previa para calcular el delta y auditar
+          const existingStockRow = await tx.stockByTalla.findFirst({
+            where: {
+              productId: id,
+              OR: [
+                { tallaId: targetTallaId },
+                ...(t.numero ? [{ talla: { numero: t.numero } }] : []),
+              ],
+            },
+            include: { talla: true },
+          });
+
+          const finalTallaId = existingStockRow?.tallaId || targetTallaId;
+          const previousQty = existingStockRow?.quantity ?? 0;
+          const delta = t.cantidad - previousQty;
+
           await tx.stockByTalla.upsert({
             where: {
               productId_tallaId: {
                 productId: id,
-                tallaId: targetTallaId,
+                tallaId: finalTallaId,
               },
             },
             update: {
@@ -1952,11 +2050,47 @@ export class InventarioController {
             },
             create: {
               productId: id,
-              tallaId: targetTallaId,
+              tallaId: finalTallaId,
               quantity: t.cantidad,
               reservedQuantity: 0,
             },
           });
+
+          if (delta > 0) {
+            await tx.stockMovement.create({
+              data: {
+                productId: id,
+                tallaId: finalTallaId,
+                type: MovimientoTipo.ENTRADA_MERCANCIA,
+                quantity: delta,
+                reason: dto.motivoCambioPrecio || 'Ingreso de mercadería en catálogo (edición de variante)',
+                referenceId: 'EDICION_CATALOGO',
+                userId: req.user?.sub,
+              },
+            });
+
+            await this.fifoService.registrarLoteEntrada({
+              productId: id,
+              tallaId: finalTallaId,
+              cantidad: delta,
+              precioCosto: dto.costPrice ? Number(dto.costPrice) : Number(product.costPrice || 0),
+              origen: 'MANUAL_ENTRY',
+              referenceId: 'EDICION_CATALOGO',
+              tx,
+            });
+          } else if (delta < 0) {
+            await tx.stockMovement.create({
+              data: {
+                productId: id,
+                tallaId: finalTallaId,
+                type: MovimientoTipo.AJUSTE,
+                quantity: Math.abs(delta),
+                reason: dto.motivoCambioPrecio || 'Ajuste de stock en edición de variante',
+                referenceId: 'EDICION_CATALOGO',
+                userId: req.user?.sub,
+              },
+            });
+          }
         }
       }
 
