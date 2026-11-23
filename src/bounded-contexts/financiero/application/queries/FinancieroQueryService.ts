@@ -1113,6 +1113,7 @@ export class FinancieroQueryService {
         creditoUtilizado: Number(client.creditoUtilizado),
         totalCompras: client.totalCompras,
         atrasoConsecutivo: client.atrasoConsecutivo,
+        createdAt: client.createdAt,
       },
       resumen: {
         totalPedidos: pedidos.length,
