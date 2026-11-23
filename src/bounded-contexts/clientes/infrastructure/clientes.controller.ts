@@ -68,7 +68,7 @@ export class ClientesController {
     return this.queryService.buscarClientes(query, req.user.tenantId);
   }
 
-  // ── CRM: Clientes Inactivos (>30 días) ──
+  // ── Fidelización: Clientes Inactivos (>30 días) ──
   @Get('inactivos')
   @Roles(Rol.ROL_ADMIN, Rol.ROL_VENDEDOR)
   async obtenerClientesInactivos(@Query('dias') dias: string, @Req() req: any) {
@@ -78,7 +78,7 @@ export class ClientesController {
     );
   }
 
-  // ── CRM: Campañas Promocionales & Cupones ──
+  // ── Fidelización: Campañas Promocionales & Cupones ──
   @Get('promociones')
   @Roles(Rol.ROL_ADMIN, Rol.ROL_VENDEDOR)
   async obtenerPromociones(@Req() req: any) {

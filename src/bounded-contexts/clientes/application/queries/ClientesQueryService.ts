@@ -266,7 +266,7 @@ export class ClientesQueryService {
   }
 
   // ══════════════════════════════
-  // CRM & FIDELIZACIÓN: CLIENTES INACTIVOS (> 30 DÍAS)
+  // SEGUIMIENTO & FIDELIZACIÓN: CLIENTES INACTIVOS (> 30 DÍAS)
   // ══════════════════════════════
 
   async obtenerClientesInactivos(tenantId: string, diasMinimos = 30) {
@@ -344,7 +344,7 @@ export class ClientesQueryService {
   }
 
   // ══════════════════════════════
-  // CRM & CAMPAÑAS PROMOCIONALES / CUPONES
+  // CAMPAÑAS PROMOCIONALES / CUPONES
   // ══════════════════════════════
 
   async obtenerPromociones(tenantId: string) {
