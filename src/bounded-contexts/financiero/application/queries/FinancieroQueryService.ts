@@ -588,6 +588,25 @@ export class FinancieroQueryService {
         where: { id: { in: tallaIds } },
       });
       tallas.forEach((t) => tallaMap.set(t.id, t.numero));
+
+      const missingTallaIds = tallaIds.filter((id) => !tallaMap.has(id));
+      if (missingTallaIds.length > 0) {
+        const stocks = await this.prisma.stockByTalla.findMany({
+          where: { id: { in: missingTallaIds } },
+          include: { talla: true },
+        });
+        stocks.forEach((st) => {
+          if (st.talla?.numero) {
+            tallaMap.set(st.id, st.talla.numero);
+          }
+        });
+
+        missingTallaIds.forEach((id) => {
+          if (!tallaMap.has(id) && /^\d{2}$/.test(id)) {
+            tallaMap.set(id, parseInt(id, 10));
+          }
+        });
+      }
     }
 
     // Resolver usuarios (vendedores de pedidos + cajeros de abonos + confirmadores de entrega + registradores de devoluciones)
