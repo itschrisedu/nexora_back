@@ -66,4 +66,29 @@ export class ScoreCredito extends ValueObject<ScoreCreditoProps> {
     const nivelElegible = this.calcularNivelElegible(configs);
     return this.nivelActual.esMenorQue(nivelElegible);
   }
+
+  /**
+   * Calcula el puntaje determinista S en escala 0-100 según la combinación lineal:
+   * S = 0.50*P + 0.30*V + 0.20*F
+   */
+  static calcularPuntajePonderado(
+    comprasPuntuales: number,
+    totalCompras: number,
+    atrasosConsecutivos: number,
+  ): number {
+    const ct = Math.max(0, totalCompras);
+    if (ct === 0) {
+      return 0;
+    }
+
+    const cp = Math.min(ct, Math.max(0, comprasPuntuales));
+    const ac = Math.max(0, atrasosConsecutivos);
+
+    const puntualidadP = (cp / Math.max(1, ct)) * 100;
+    const volumenV = Math.min(100, (ct / 60) * 100);
+    const cumplimientoF = Math.max(0, 100 - ac * 50);
+
+    const score = 0.5 * puntualidadP + 0.3 * volumenV + 0.2 * cumplimientoF;
+    return Number(score.toFixed(2));
+  }
 }

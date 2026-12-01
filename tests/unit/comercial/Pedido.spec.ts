@@ -380,4 +380,25 @@ describe('Pedido — Aggregate Root', () => {
       expect(entregaEvent).toBeDefined();
     });
   });
+
+  describe('RF-05 — Entregas parciales y cierre del ciclo de pedido', () => {
+    it('debe permitir transición válida de EN_PREPARACION a ENTREGADO_PARCIAL y completar luego a ENTREGADO', () => {
+      const estadoInicial = EstadoPedido.create(PrismaEstadoPedido.EN_PREPARACION);
+      const estadoParcial = estadoInicial.transicionarA(PrismaEstadoPedido.ENTREGADO_PARCIAL);
+      expect(estadoParcial.value).toBe(PrismaEstadoPedido.ENTREGADO_PARCIAL);
+
+      const estadoFinal = estadoParcial.transicionarA(PrismaEstadoPedido.ENTREGADO);
+      expect(estadoFinal.value).toBe(PrismaEstadoPedido.ENTREGADO);
+    });
+
+    it('debe permitir cancelar un pedido desde ENTREGADO_PARCIAL y bloquear retornos posteriores', () => {
+      const estadoParcial = EstadoPedido.create(PrismaEstadoPedido.ENTREGADO_PARCIAL);
+      const estadoCancelado = estadoParcial.transicionarA(PrismaEstadoPedido.CANCELADO);
+
+      expect(estadoCancelado.value).toBe(PrismaEstadoPedido.CANCELADO);
+      expect(() => estadoCancelado.transicionarA(PrismaEstadoPedido.ENTREGADO)).toThrow(
+        TransicionEstadoInvalidaException,
+      );
+    });
+  });
 });

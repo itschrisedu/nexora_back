@@ -1,6 +1,7 @@
 import { Cliente } from '../../../src/bounded-contexts/clientes/domain/Cliente';
 import { Money } from '../../../src/shared/domain/Money';
 import { NivelCredito } from '../../../src/bounded-contexts/clientes/domain/value-objects/NivelCredito';
+import { ScoreCredito } from '../../../src/bounded-contexts/clientes/domain/value-objects/ScoreCredito';
 import { NivelCredito as PrismaNivelCredito } from '@prisma/client';
 import {
   CreditoNoPermitidoException,
@@ -187,5 +188,69 @@ describe('Cliente scoring and credit limits tests', () => {
 
     cliente.registrarAtraso(configs);
     expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.SIN_CREDITO);
+  });
+
+  describe('RF-08 / RF-09 — Umbrales progresivos 15/25/40/60 y Ecuación de scoring 0-100', () => {
+    const configsTesis = [
+      { nivel: PrismaNivelCredito.SIN_CREDITO, comprasRequeridas: 0, limiteDolares: 0 },
+      { nivel: PrismaNivelCredito.NIVEL_1, comprasRequeridas: 15, limiteDolares: 300 },
+      { nivel: PrismaNivelCredito.NIVEL_2, comprasRequeridas: 25, limiteDolares: 700 },
+      { nivel: PrismaNivelCredito.NIVEL_3, comprasRequeridas: 40, limiteDolares: 1500 },
+      { nivel: PrismaNivelCredito.NIVEL_4, comprasRequeridas: 60, limiteDolares: 3000 },
+    ];
+
+    it('debe mantener SIN_CREDITO con 14 compras y ascender a los 4 niveles exactos en 15, 25, 40 y 60 compras', () => {
+      for (let i = 0; i < 14; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.SIN_CREDITO);
+
+      cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_1);
+      expect(cliente.limiteCredito.amount).toBe(300);
+
+      for (let i = 15; i < 25; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_2);
+      expect(cliente.limiteCredito.amount).toBe(700);
+
+      for (let i = 25; i < 40; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_3);
+      expect(cliente.limiteCredito.amount).toBe(1500);
+
+      for (let i = 40; i < 60; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_4);
+      expect(cliente.limiteCredito.amount).toBe(3000);
+    });
+
+    it('debe degradar 1 nivel con Ac=1 y bajar a SIN_CREDITO con Ac=2 usando umbrales 15/25/40/60', () => {
+      for (let i = 0; i < 60; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_4);
+
+      cliente.registrarAtraso(configsTesis);
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_3);
+      expect(cliente.limiteCredito.amount).toBe(1500);
+
+      cliente.registrarAtraso(configsTesis);
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.SIN_CREDITO);
+      expect(cliente.limiteCredito.amount).toBe(0);
+    });
+
+    it('debe calcular la ecuación ponderada S = 0.50P + 0.30V + 0.20F en puntos de corte reales', () => {
+      expect(ScoreCredito.calcularPuntajePonderado(0, 0, 0)).toBe(0);
+      expect(ScoreCredito.calcularPuntajePonderado(14, 14, 0)).toBe(77);
+      expect(ScoreCredito.calcularPuntajePonderado(15, 15, 0)).toBe(77.5);
+      expect(ScoreCredito.calcularPuntajePonderado(25, 25, 0)).toBe(82.5);
+      expect(ScoreCredito.calcularPuntajePonderado(40, 40, 0)).toBe(90);
+      expect(ScoreCredito.calcularPuntajePonderado(60, 60, 0)).toBe(100);
+      expect(ScoreCredito.calcularPuntajePonderado(60, 60, 1)).toBe(90);
+    });
   });
 });

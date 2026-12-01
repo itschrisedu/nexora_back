@@ -137,4 +137,48 @@ describe('Producto Aggregate Root', () => {
       'No es posible descontar más de la cantidad física real',
     );
   });
+
+  it('debe emitir evento StockBajoMinimo cuando el disponible cae debajo del mínimo configurado (RF-03)', () => {
+    const tallaConMinimo = StockPorTalla.create('talla-38-id', 5, 0, 3);
+    const producto = Producto.crear(
+      'prod-uuid',
+      'model-uuid',
+      'COD-003',
+      'Negro',
+      null,
+      Money.create(15),
+      Money.create(28),
+      serieBebes,
+      [tallaConMinimo],
+    );
+    producto.clearDomainEvents();
+
+    producto.reservarStock('talla-38-id', 3, 'res-min-1', new Date());
+
+    const alerta = producto.domainEvents.find((e) => e.eventName === 'inventario.stock_bajo_minimo');
+    expect(alerta).toBeDefined();
+    expect(producto.stockPorTalla.get('talla-38-id')!.cantidadDisponible).toBe(2);
+  });
+
+  it('no debe emitir StockBajoMinimo si el stock disponible se mantiene igual o superior al mínimo (RF-03)', () => {
+    const tallaConMinimo = StockPorTalla.create('talla-39-id', 5, 0, 2);
+    const producto = Producto.crear(
+      'prod-uuid',
+      'model-uuid',
+      'COD-004',
+      'Café',
+      null,
+      Money.create(15),
+      Money.create(28),
+      serieBebes,
+      [tallaConMinimo],
+    );
+    producto.clearDomainEvents();
+
+    producto.reservarStock('talla-39-id', 3, 'res-ok-1', new Date());
+
+    const alerta = producto.domainEvents.find((e) => e.eventName === 'inventario.stock_bajo_minimo');
+    expect(alerta).toBeUndefined();
+    expect(producto.stockPorTalla.get('talla-39-id')!.cantidadDisponible).toBe(2);
+  });
 });

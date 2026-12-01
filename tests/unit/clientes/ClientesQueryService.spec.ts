@@ -347,4 +347,50 @@ describe('ClientesQueryService — Búsqueda, Scoring y CRM', () => {
       expect(inactivos.length).toBe(0);
     });
   });
+
+  describe('Cálculo dinámico de score en consulta de clientes', () => {
+    it('debe devolver score 0 para cliente nuevo, incrementar al pagar a tiempo y disminuir ante atrasos', async () => {
+      mockPrisma.client.findMany.mockResolvedValue([
+        {
+          ...clientesMock[2],
+          id: 'cli-nuevo',
+          totalCompras: 0,
+          comprasSinAtraso: 0,
+          atrasoConsecutivo: 0,
+        },
+        {
+          ...clientesMock[0],
+          id: 'cli-15',
+          totalCompras: 15,
+          comprasSinAtraso: 15,
+          atrasoConsecutivo: 0,
+        },
+        {
+          ...clientesMock[0],
+          id: 'cli-atraso-1',
+          totalCompras: 18,
+          comprasSinAtraso: 0,
+          atrasoConsecutivo: 1,
+        },
+        {
+          ...clientesMock[0],
+          id: 'cli-atraso-2',
+          totalCompras: 18,
+          comprasSinAtraso: 0,
+          atrasoConsecutivo: 2,
+        },
+      ]);
+
+      const lista = await queryService.buscarClientes({}, tenantId);
+      const nuevo = lista.find((c) => c.id === 'cli-nuevo');
+      const puntual15 = lista.find((c) => c.id === 'cli-15');
+      const atraso1 = lista.find((c) => c.id === 'cli-atraso-1');
+      const atraso2 = lista.find((c) => c.id === 'cli-atraso-2');
+
+      expect(nuevo?.score).toBe(0);
+      expect(puntual15?.score).toBe(77.5);
+      expect(atraso1?.score).toBeLessThan(77.5);
+      expect(atraso2?.score).toBeLessThan(atraso1!.score);
+    });
+  });
 });

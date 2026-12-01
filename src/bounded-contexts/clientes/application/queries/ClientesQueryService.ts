@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, ConflictException }
 import { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.service';
 import { EncryptionService } from '../../../../shared/infrastructure/encryption/encryption.service';
 import { NivelCredito as PrismaNivelCredito } from '@prisma/client';
+import { ScoreCredito } from '../../domain/value-objects/ScoreCredito';
 
 @Injectable()
 export class ClientesQueryService {
@@ -239,6 +240,21 @@ export class ClientesQueryService {
       cedulaDescifrada = record.cedula;
     }
 
+    const totalCompras = Math.max(0, Number(record.totalCompras ?? 0));
+    const comprasSinAtraso = Math.max(0, Number(record.comprasSinAtraso ?? 0));
+    const atrasoConsecutivo = Math.max(0, Number(record.atrasoConsecutivo ?? 0));
+    const comprasPuntuales =
+      atrasoConsecutivo > 0
+        ? Math.max(0, totalCompras - atrasoConsecutivo)
+        : comprasSinAtraso >= totalCompras
+          ? totalCompras
+          : Math.max(comprasSinAtraso, totalCompras - 1);
+    const score = ScoreCredito.calcularPuntajePonderado(
+      comprasPuntuales,
+      totalCompras,
+      atrasoConsecutivo,
+    );
+
     return {
       id: record.id,
       nombre: record.nombre,
@@ -249,10 +265,12 @@ export class ClientesQueryService {
       cedula: cedulaDescifrada,
       direccion: record.direccion,
       notas: record.notas,
+      score,
+      scoringCredito: score,
       nivelCredito: record.nivelCredito,
-      totalCompras: record.totalCompras,
-      comprasSinAtraso: record.comprasSinAtraso,
-      atrasoConsecutivo: record.atrasoConsecutivo,
+      totalCompras,
+      comprasSinAtraso,
+      atrasoConsecutivo,
       limiteCredito: Number(record.limiteCredito),
       creditoUtilizado: Number(record.creditoUtilizado),
       creditoDisponible: Math.max(0, Number(record.limiteCredito) - Number(record.creditoUtilizado)),
