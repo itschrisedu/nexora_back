@@ -1002,6 +1002,107 @@ export class ReportesService {
     });
     const totalRecaudado = abonosEnPeriodo.reduce((s, a) => s + Number(a.monto), 0);
 
+    // 3b. Obtener abonos de los clientes deudores en TODAS sus notas (incluidas las saldadas)
+    //     para reconstruir el último pago real unificado tal como fue cobrado al cliente
+    const ultimoPagoPorCliente = new Map<string, { fecha: string; monto: number }>();
+    if (clientIds.length > 0 && this.prisma.cobroAbono?.findMany) {
+      const abonosClientes = await this.prisma.cobroAbono.findMany({
+        where: {
+          cobro: {
+            tenantId: tenantFilter,
+            clientId: { in: clientIds },
+          },
+        },
+        select: {
+          id: true,
+          monto: true,
+          notas: true,
+          userId: true,
+          createdAt: true,
+          cobro: { select: { clientId: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      const abonosPorCliente = new Map<string, typeof abonosClientes>();
+      for (const ab of abonosClientes) {
+        const cId = ab?.cobro?.clientId;
+        if (!cId || !ab?.createdAt) continue;
+        const list = abonosPorCliente.get(cId) || [];
+        list.push(ab);
+        abonosPorCliente.set(cId, list);
+      }
+
+      for (const [cId, lista] of abonosPorCliente.entries()) {
+        lista.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        const grupos: Array<{
+          monto: number;
+          reciboRef: string | null;
+          referencia: string;
+          userId?: string | null;
+          fecha: string;
+          lastTimeMs: number;
+        }> = [];
+
+        for (const a of lista) {
+          const itemTime = new Date(a.createdAt).getTime();
+          const notasStr = a.notas || '';
+          const matchRec = notasStr.match(/\[(REC-[A-Z0-9]+)\]/i);
+          const reciboTag = matchRec ? matchRec[1].toUpperCase() : null;
+          const limpiaNota = notasStr
+            .replace(/\[REC-[A-Z0-9]+\]/gi, '')
+            .replace(/\[PRONTO PAGO.*?\]/gi, '')
+            .trim();
+          const esNotaGenerica =
+            !limpiaNota ||
+            limpiaNota.toLowerCase() === 'abono unificado a cuenta' ||
+            limpiaNota.toLowerCase() === 'liquidación total en 24h';
+          const referencia = !esNotaGenerica ? limpiaNota : '';
+
+          const matchGrupo = grupos.find((g) => {
+            if (reciboTag && g.reciboRef && reciboTag === g.reciboRef) {
+              return true;
+            }
+            const diffMs = Math.abs(itemTime - g.lastTimeMs);
+            const mismoUsuario = !a.userId || !g.userId || a.userId === g.userId;
+            if (diffMs <= 900000 && mismoUsuario) {
+              if (referencia && g.referencia && referencia !== g.referencia) {
+                return false;
+              }
+              return true;
+            }
+            return false;
+          });
+
+          const montoAbono = Number(a.monto || 0);
+          if (matchGrupo) {
+            matchGrupo.monto = Math.round((matchGrupo.monto + montoAbono) * 100) / 100;
+            matchGrupo.lastTimeMs = itemTime;
+            matchGrupo.fecha = new Date(a.createdAt).toISOString();
+            if (!matchGrupo.reciboRef && reciboTag) matchGrupo.reciboRef = reciboTag;
+            if (!matchGrupo.referencia && referencia) matchGrupo.referencia = referencia;
+          } else {
+            grupos.push({
+              monto: Math.round(montoAbono * 100) / 100,
+              reciboRef: reciboTag,
+              referencia,
+              userId: a.userId,
+              fecha: new Date(a.createdAt).toISOString(),
+              lastTimeMs: itemTime,
+            });
+          }
+        }
+
+        if (grupos.length > 0) {
+          const ultimo = grupos[grupos.length - 1];
+          ultimoPagoPorCliente.set(cId, {
+            fecha: ultimo.fecha,
+            monto: ultimo.monto,
+          });
+        }
+      }
+    }
+
     // 4. Agrupar cobros por cliente
     const clienteDeudas = new Map<string, {
       clienteId: string;
@@ -1062,7 +1163,17 @@ export class ReportesService {
       }
     }
 
-    const clientesDeudores = [...clienteDeudas.values()].sort((a, b) => b.totalDeuda - a.totalDeuda);
+    const clientesDeudores = [...clienteDeudas.values()]
+      .map((item) => {
+        const ultimoConsolidado = ultimoPagoPorCliente.get(item.clienteId);
+        if (!ultimoConsolidado) return item;
+        return {
+          ...item,
+          ultimoAbono: ultimoConsolidado.fecha,
+          ultimoAbonoMonto: ultimoConsolidado.monto,
+        };
+      })
+      .sort((a, b) => b.totalDeuda - a.totalDeuda);
     const totalCartera = clientesDeudores.reduce((s, c) => s + c.totalDeuda, 0);
 
     return {

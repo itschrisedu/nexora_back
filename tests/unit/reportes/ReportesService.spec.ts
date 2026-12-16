@@ -260,4 +260,51 @@ describe('ReportesService — Pruebas Unitarias (RF-10)', () => {
     expect(res.clientes[0].cedula).toBe('1809988776');
     expect(res.clientes[0].notasPendientes).toBe(1);
   });
+
+  it('debe mostrar en ultimoAbonoMonto el pago completo realizado aunque FIFO haya saldado una nota anterior', async () => {
+    const fechaPago = new Date('2026-10-18T16:30:00Z');
+    mockPrisma.cobro.findMany.mockResolvedValue([
+      {
+        id: 'cob-pendiente',
+        clientId: 'cli-1',
+        montoTotal: 150,
+        saldoPendiente: 70,
+        createdAt: new Date('2026-10-10T10:00:00Z'),
+        saleNote: { numero: 102, total: 150, createdAt: new Date('2026-10-10T10:00:00Z') },
+        abonos: [{ monto: 80, createdAt: fechaPago }],
+      },
+    ]);
+    mockPrisma.client.findMany.mockResolvedValue([
+      { id: 'cli-1', nombre: 'Carlos', apellido: 'Acosta', cedula: 'enc-1801112223', telefono: '0991112223', email: '', nivelCredito: 'NIVEL_2' },
+    ]);
+    mockPrisma.cobroAbono.findMany
+      .mockResolvedValueOnce([{ monto: 120 }, { monto: 80 }])
+      .mockResolvedValueOnce([
+        {
+          id: 'ab-1',
+          monto: 120,
+          notas: '[REC-123456] Abono unificado a cuenta',
+          userId: 'usr-1',
+          createdAt: fechaPago,
+          cobro: { clientId: 'cli-1' },
+        },
+        {
+          id: 'ab-2',
+          monto: 80,
+          notas: '[REC-123456] Abono unificado a cuenta',
+          userId: 'usr-1',
+          createdAt: fechaPago,
+          cobro: { clientId: 'cli-1' },
+        },
+      ]);
+
+    const res = await service.obtenerReporteCobranzas([tenantId], {
+      fechaDesde: '2026-10-01',
+      fechaHasta: '2026-10-31',
+    });
+
+    expect(res.clientes[0].totalDeuda).toBe(70);
+    expect(res.clientes[0].ultimoAbonoMonto).toBe(200);
+    expect(res.clientes[0].ultimoAbono).toBe(fechaPago.toISOString());
+  });
 });
