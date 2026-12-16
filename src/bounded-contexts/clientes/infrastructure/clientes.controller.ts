@@ -219,7 +219,7 @@ export class ClientesController {
   }
 
   @Post(':id/ajustar-nivel')
-  @Roles(Rol.ROL_ADMIN)
+  @Roles(Rol.ROL_ADMIN, Rol.ROL_SUPER_ADMIN)
   async ajustarNivel(
     @Param('id') id: string,
     @Body() dto: AjustarNivelDto,

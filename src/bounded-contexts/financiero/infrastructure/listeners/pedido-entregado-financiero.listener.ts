@@ -201,8 +201,18 @@ export class PedidoEntregadoFinancieroListener {
         notasPago = order.notas;
       }
 
+      let plazoDias = 30;
+      if (cliente?.nivelCredito && cliente.nivelCredito !== 'SIN_CREDITO') {
+        const configNivel = await this.prisma.creditLevelConfig.findUnique({
+          where: { nivel: cliente.nivelCredito },
+        });
+        if (configNivel && configNivel.plazoDias > 0) {
+          plazoDias = configNivel.plazoDias;
+        }
+      }
+
       const vencimiento = new Date();
-      vencimiento.setDate(vencimiento.getDate() + 30);
+      vencimiento.setDate(vencimiento.getDate() + plazoDias);
 
       // Usamos crearCredito como base para poder registrar los abonos secuenciales y mantener la trazabilidad
       cobro = Cobro.crearCredito(cobroId, saleNoteId, payload.clientId, Money.create(total), vencimiento);

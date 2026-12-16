@@ -84,6 +84,23 @@ export class FinancieroQueryService {
     };
   }
 
+  private async resolverPlazoDiasCliente(clientId?: string | null): Promise<number> {
+    if (!clientId || !this.prisma.client?.findUnique || !this.prisma.creditLevelConfig?.findUnique) {
+      return 30;
+    }
+    const client = await this.prisma.client.findUnique({
+      where: { id: clientId },
+      select: { nivelCredito: true },
+    });
+    if (!client?.nivelCredito || client.nivelCredito === 'SIN_CREDITO') {
+      return 30;
+    }
+    const configNivel = await this.prisma.creditLevelConfig.findUnique({
+      where: { nivel: client.nivelCredito },
+    });
+    return configNivel && configNivel.plazoDias > 0 ? configNivel.plazoDias : 30;
+  }
+
   async listarCobrosCliente(clientId: string, tenantId?: string | null) {
     const where: any = { clientId };
     if (tenantId) where.tenantId = tenantId;
@@ -143,8 +160,11 @@ export class FinancieroQueryService {
 
         const estadoCobro = order.tipoPago === 'CONTADO' ? CobroEstado.SALDADO : CobroEstado.PENDIENTE;
         const saldoPendiente = order.tipoPago === 'CONTADO' ? 0 : total;
+        const plazoDias = order.tipoPago === 'CREDITO'
+          ? await this.resolverPlazoDiasCliente(order.clientId)
+          : 30;
         const vencimiento = new Date();
-        vencimiento.setDate(vencimiento.getDate() + 30);
+        vencimiento.setDate(vencimiento.getDate() + plazoDias);
 
         await this.prisma.cobro.create({
           data: {
@@ -1358,7 +1378,8 @@ export class FinancieroQueryService {
     // Resolver fechaVencimiento sin desfase
     let vencimiento: Date;
     if (!fechaVencimiento) {
-      vencimiento = new Date(Date.now() + 30 * 86400000);
+      const plazoDias = await this.resolverPlazoDiasCliente(clientId);
+      vencimiento = new Date(Date.now() + plazoDias * 86400000);
     } else if (typeof fechaVencimiento === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaVencimiento)) {
       const [vy, vm, vd] = fechaVencimiento.split('-').map(Number);
       vencimiento = new Date(vy, vm - 1, vd, 23, 59, 59);
@@ -1762,7 +1783,9 @@ export class FinancieroQueryService {
       }
 
       // Calcular fecha de vencimiento
-      const dias = Number(body.diasPlazo || 30);
+      const dias = body.diasPlazo
+        ? Number(body.diasPlazo)
+        : await this.resolverPlazoDiasCliente(cobro.clientId);
       const fechaVencimiento = body.fechaVencimiento
         ? new Date(body.fechaVencimiento)
         : new Date(Date.now() + dias * 24 * 60 * 60 * 1000);

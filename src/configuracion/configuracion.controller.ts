@@ -78,7 +78,7 @@ export class ConfiguracionController {
   // ══════════════════════════════
 
   @Get('niveles-credito')
-  @Roles(Rol.ROL_ADMIN, Rol.ROL_SUPER_ADMIN)
+  @Roles(Rol.ROL_ADMIN, Rol.ROL_SUPER_ADMIN, Rol.ROL_VENDEDOR)
   async getNivelesCredito() {
     return this.configuracionService.getNivelesCredito();
   }

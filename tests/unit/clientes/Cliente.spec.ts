@@ -252,5 +252,21 @@ describe('Cliente scoring and credit limits tests', () => {
       expect(ScoreCredito.calcularPuntajePonderado(60, 60, 0)).toBe(100);
       expect(ScoreCredito.calcularPuntajePonderado(60, 60, 1)).toBe(90);
     });
+
+    it('debe actualizar el límite de un cliente VIP existente cuando la escala cambia de $3.000 a $5.000', () => {
+      for (let i = 0; i < 60; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsTesis);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_4);
+      expect(cliente.limiteCredito.amount).toBe(3000);
+
+      const configsActualizadas = configsTesis.map((c) =>
+        c.nivel === PrismaNivelCredito.NIVEL_4 ? { ...c, limiteDolares: 5000 } : c,
+      );
+      cliente.registrarCompraCompletada(Money.create(50), false, configsActualizadas);
+
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_4);
+      expect(cliente.limiteCredito.amount).toBe(5000);
+    });
   });
 });

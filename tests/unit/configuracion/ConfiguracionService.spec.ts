@@ -320,4 +320,31 @@ describe('ConfiguracionService — Pruebas Unitarias', () => {
       expect(mockPrisma.user.update).toHaveBeenCalled();
     });
   });
+
+  describe('Sincronización de niveles y cupos de crédito', () => {
+    it('debe actualizar creditLevelConfig y sincronizar limiteCredito de clientes existentes del mismo nivel', async () => {
+      mockPrisma.creditLevelConfig = {
+        upsert: jest.fn().mockImplementation(async ({ create }) => create),
+      };
+      mockPrisma.client = {
+        updateMany: jest.fn().mockResolvedValue({ count: 3 }),
+      };
+
+      const res = await service.updateNivelesCredito([
+        { nivel: 'NIVEL_4' as any, comprasRequeridas: 60, limiteDolares: 5000, plazoDias: 45 },
+      ]);
+
+      expect(res).toHaveLength(1);
+      expect(mockPrisma.creditLevelConfig.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { nivel: 'NIVEL_4' },
+          update: { limiteDolares: 5000, plazoDias: 45, comprasRequeridas: 60 },
+        }),
+      );
+      expect(mockPrisma.client.updateMany).toHaveBeenCalledWith({
+        where: { nivelCredito: 'NIVEL_4' },
+        data: { limiteCredito: 5000 },
+      });
+    });
+  });
 });

@@ -649,20 +649,33 @@ export class ConfiguracionService implements OnModuleInit {
   async updateNivelesCredito(niveles: Array<{ nivel: NivelCredito; limiteDolares: number; plazoDias: number; comprasRequeridas: number }>) {
     const results = [];
     for (const item of niveles) {
+      const limiteDolares = Math.max(0, Number(item.limiteDolares) || 0);
+      const plazoDias = Math.max(0, Math.round(Number(item.plazoDias) || 0));
+      const comprasRequeridas = Math.max(0, Math.round(Number(item.comprasRequeridas) || 0));
+
       const updated = await this.prisma.creditLevelConfig.upsert({
         where: { nivel: item.nivel },
         update: {
-          limiteDolares: item.limiteDolares,
-          plazoDias: item.plazoDias,
-          comprasRequeridas: item.comprasRequeridas,
+          limiteDolares,
+          plazoDias,
+          comprasRequeridas,
         },
         create: {
           nivel: item.nivel,
-          limiteDolares: item.limiteDolares,
-          plazoDias: item.plazoDias,
-          comprasRequeridas: item.comprasRequeridas,
+          limiteDolares,
+          plazoDias,
+          comprasRequeridas,
         },
       });
+
+      // Sincroniza el límite de crédito de los clientes ya asignados a ese nivel
+      if (this.prisma.client?.updateMany) {
+        await this.prisma.client.updateMany({
+          where: { nivelCredito: item.nivel },
+          data: { limiteCredito: limiteDolares },
+        });
+      }
+
       results.push(updated);
     }
     return results;

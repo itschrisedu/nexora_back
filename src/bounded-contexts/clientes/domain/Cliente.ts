@@ -237,6 +237,11 @@ export class Cliente extends AggregateRoot {
           this._totalCompras,
         ),
       );
+    } else if (this._nivelCredito.value === nivelElegible.value) {
+      const configNivel = configs.find((c) => c.nivel === nivelElegible.value);
+      if (configNivel) {
+        this._limiteCredito = Money.create(configNivel.limiteDolares);
+      }
     }
   }
 
@@ -324,7 +329,7 @@ export class Cliente extends AggregateRoot {
     rol: string,
     configs: { nivel: PrismaNivelCredito; comprasRequeridas: number; limiteDolares: number }[],
   ): void {
-    if (rol !== 'ROL_ADMIN') {
+    if (rol !== 'ROL_ADMIN' && rol !== 'ROL_SUPER_ADMIN') {
       throw new PermisoInsuficienteException(
         'Ajuste manual de nivel de crédito solo permitido para Administrador',
       );
