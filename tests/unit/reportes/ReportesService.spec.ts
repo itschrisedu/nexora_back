@@ -307,4 +307,37 @@ describe('ReportesService — Pruebas Unitarias (RF-10)', () => {
     expect(res.clientes[0].ultimoAbonoMonto).toBe(200);
     expect(res.clientes[0].ultimoAbono).toBe(fechaPago.toISOString());
   });
+
+  it('debe filtrar cobros por periodo HOY en obtenerReporteCobranzas y pedidos en obtenerReporteEntregasPendientes', async () => {
+    mockPrisma.cobro.findMany.mockResolvedValue([]);
+    await service.obtenerReporteCobranzas([tenantId], { periodo: 'HOY' });
+    expect(mockPrisma.cobro.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          saldoPendiente: { gt: 0 },
+          OR: expect.arrayContaining([
+            expect.objectContaining({ createdAt: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }) }),
+            expect.objectContaining({ abonos: expect.objectContaining({ some: expect.objectContaining({ createdAt: expect.any(Object) }) }) }),
+          ]),
+        }),
+      }),
+    );
+
+    mockPrisma.order.findMany.mockResolvedValue([]);
+    await service.obtenerReporteEntregasPendientes([tenantId], {
+      periodo: 'HOY',
+      vendedorId: 'vend-1',
+      canal: 'MANUAL',
+    });
+    expect(mockPrisma.order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tenantId,
+          userId: 'vend-1',
+          canal: 'MANUAL',
+          createdAt: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }),
+        }),
+      }),
+    );
+  });
 });

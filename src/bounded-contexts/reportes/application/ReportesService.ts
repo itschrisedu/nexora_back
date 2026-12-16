@@ -925,10 +925,15 @@ export class ReportesService {
     const { inicio, fin } = this.calcularRangoFechas(filtros as FiltrosReporteDto);
     const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
 
-    // 1. Obtener todos los cobros con saldo pendiente > 0
+    // 1. Obtener cobros con saldo pendiente > 0 vinculados al periodo seleccionado
+    //    (creados en el periodo o que recibieron un abono en el periodo)
     const whereCobro: any = {
       tenantId: tenantFilter,
       saldoPendiente: { gt: 0 },
+      OR: [
+        { createdAt: { gte: inicio, lte: fin } },
+        { abonos: { some: { createdAt: { gte: inicio, lte: fin } } } },
+      ],
     };
 
     let orderIdsFiltro: string[] | null = null;
@@ -1187,11 +1192,26 @@ export class ReportesService {
   // ══════════════════════════════════════════════════════════════
   // 5. REPORTE DE CAMPANAS PROMOCIONALES
   // ══════════════════════════════════════════════════════════════
-  async obtenerReporteCampanas(tenantIds: string[]) {
+  async obtenerReporteCampanas(tenantIds: string[], filtros?: FiltrosReporteDto) {
     const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
+    const whereCampana: any = { tenantId: tenantFilter };
+
+    if (filtros?.periodo || (filtros?.fechaDesde && filtros?.fechaHasta)) {
+      const { inicio, fin } = this.calcularRangoFechas(filtros);
+      whereCampana.AND = [
+        { fechaInicio: { lte: fin } },
+        {
+          OR: [
+            { fechaFin: null },
+            { fechaFin: { gte: inicio } },
+            { createdAt: { gte: inicio, lte: fin } },
+          ],
+        },
+      ];
+    }
 
     const campanas = await this.prisma.campanaPromocion.findMany({
-      where: { tenantId: tenantFilter },
+      where: whereCampana,
       orderBy: { createdAt: 'desc' },
     });
 
@@ -2041,17 +2061,27 @@ export class ReportesService {
       fechaDesde?: string;
       fechaHasta?: string;
       categoria?: string;
+      vendedorId?: string;
+      canal?: string;
     },
   ) {
     const { inicio, fin } = this.calcularRangoFechas(filtros as any);
     const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
 
+    const whereOrdersModelo: any = {
+      tenantId: tenantFilter,
+      estado: { not: 'CANCELADO' },
+      createdAt: { gte: inicio, lte: fin },
+    };
+    if (filtros.vendedorId && filtros.vendedorId !== 'TODOS') {
+      whereOrdersModelo.userId = filtros.vendedorId;
+    }
+    if (filtros.canal && filtros.canal !== 'TODOS') {
+      whereOrdersModelo.canal = filtros.canal;
+    }
+
     const orders = await this.prisma.order.findMany({
-      where: {
-        tenantId: tenantFilter,
-        estado: { not: 'CANCELADO' },
-        createdAt: { gte: inicio, lte: fin },
-      },
+      where: whereOrdersModelo,
       include: {
         lines: true,
       },
@@ -2222,9 +2252,29 @@ export class ReportesService {
       rotacion?: string;
       orden?: string;
       busqueda?: string;
+      periodo?: string;
+      fechaDesde?: string;
+      fechaHasta?: string;
+      vendedorId?: string;
+      canal?: string;
     },
   ) {
     const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
+
+    const whereOrderFifo: any = {
+      tenantId: tenantFilter,
+      estado: { not: 'CANCELADO' },
+    };
+    if (filtros.periodo || (filtros.fechaDesde && filtros.fechaHasta)) {
+      const { inicio, fin } = this.calcularRangoFechas(filtros as FiltrosReporteDto);
+      whereOrderFifo.createdAt = { gte: inicio, lte: fin };
+    }
+    if (filtros.vendedorId && filtros.vendedorId !== 'TODOS') {
+      whereOrderFifo.userId = filtros.vendedorId;
+    }
+    if (filtros.canal && filtros.canal !== 'TODOS') {
+      whereOrderFifo.canal = filtros.canal;
+    }
 
     const products = await this.prisma.product.findMany({
       where: {
@@ -2259,10 +2309,7 @@ export class ReportesService {
     // Consultar pedidos para calcular volumen de rotación / pares vendidos
     const orderLines = await this.prisma.orderLine.findMany({
       where: {
-        order: {
-          tenantId: tenantFilter,
-          estado: { not: 'CANCELADO' },
-        },
+        order: whereOrderFifo,
       },
       select: {
         productId: true,
@@ -2508,15 +2555,32 @@ export class ReportesService {
     filtros: {
       clienteBusqueda?: string;
       estadoVista?: 'PENDIENTES' | 'ENTREGADOS' | 'TODOS';
+      periodo?: string;
+      fechaDesde?: string;
+      fechaHasta?: string;
+      vendedorId?: string;
+      canal?: string;
     },
   ) {
     const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
+    const whereOrderEntregas: any = {
+      tenantId: tenantFilter,
+      estado: { not: 'CANCELADO' },
+    };
+
+    if (filtros.periodo || (filtros.fechaDesde && filtros.fechaHasta)) {
+      const { inicio, fin } = this.calcularRangoFechas(filtros as FiltrosReporteDto);
+      whereOrderEntregas.createdAt = { gte: inicio, lte: fin };
+    }
+    if (filtros.vendedorId && filtros.vendedorId !== 'TODOS') {
+      whereOrderEntregas.userId = filtros.vendedorId;
+    }
+    if (filtros.canal && filtros.canal !== 'TODOS') {
+      whereOrderEntregas.canal = filtros.canal;
+    }
 
     const orders = await this.prisma.order.findMany({
-      where: {
-        tenantId: tenantFilter,
-        estado: { not: 'CANCELADO' },
-      },
+      where: whereOrderEntregas,
       include: {
         lines: true,
         queueEntry: true,
@@ -2717,7 +2781,7 @@ export class ReportesService {
       periodo?: string;
       fechaDesde?: string;
       fechaHasta?: string;
-      canal?: 'TODOS' | 'POS' | 'PEDIDOS';
+      canal?: string;
       sucursalId?: string;
       vendedorId?: string;
       clienteId?: string;
@@ -2871,9 +2935,12 @@ export class ReportesService {
       return { order, canalOrigen };
     });
 
-    const ordenesFiltradas = ordenesClasificadas.filter(({ canalOrigen }) => {
+    const ordenesFiltradas = ordenesClasificadas.filter(({ order, canalOrigen }) => {
       if (canalFiltro === 'POS' && canalOrigen !== 'POS') return false;
       if (canalFiltro === 'PEDIDOS' && canalOrigen !== 'PEDIDO') return false;
+      if (['MANUAL', 'WHATSAPP', 'CATALOGO'].includes(canalFiltro) && String(order.canal) !== canalFiltro) {
+        return false;
+      }
       return true;
     });
 

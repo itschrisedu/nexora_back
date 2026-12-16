@@ -126,10 +126,13 @@ export class ReportesController {
   @Roles(Rol.ROL_ADMIN, Rol.ROL_SUPER_ADMIN)
   async obtenerReporteCampanas(
     @Req() req: any,
+    @Query('periodo') periodo?: 'HOY' | 'SEMANAL' | 'MENSUAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 'ANUAL' | 'PERSONALIZADO',
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
     @Query('sucursalId') sucursalId?: string,
   ) {
     const tenantIds = await this.determinarTenantIds(req, sucursalId);
-    return this.reportesService.obtenerReporteCampanas(tenantIds);
+    return this.reportesService.obtenerReporteCampanas(tenantIds, { periodo, fechaDesde, fechaHasta });
   }
 
   /**
@@ -233,13 +236,19 @@ export class ReportesController {
     @Query('fechaHasta') fechaHasta?: string,
     @Query('sucursalId') sucursalId?: string,
     @Query('categoria') categoria?: string,
+    @Query('vendedorId') vendedorId?: string,
+    @Query('canal') canal?: string,
   ) {
+    const userRole = req.user?.rol || req.user?.role;
+    const effectiveVendedorId = userRole === Rol.ROL_VENDEDOR ? (req.user.sub || req.user.id) : vendedorId;
     const tenantIds = await this.determinarTenantIds(req, sucursalId);
     return this.reportesService.obtenerReporteVentasModelosMargen(tenantIds, {
       periodo,
       fechaDesde,
       fechaHasta,
       categoria,
+      vendedorId: effectiveVendedorId,
+      canal,
     });
   }
 
@@ -257,7 +266,14 @@ export class ReportesController {
     @Query('rotacion') rotacion?: string,
     @Query('orden') orden?: string,
     @Query('busqueda') busqueda?: string,
+    @Query('periodo') periodo?: 'HOY' | 'SEMANAL' | 'MENSUAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 'ANUAL' | 'PERSONALIZADO',
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
+    @Query('vendedorId') vendedorId?: string,
+    @Query('canal') canal?: string,
   ) {
+    const userRole = req.user?.rol || req.user?.role;
+    const effectiveVendedorId = userRole === Rol.ROL_VENDEDOR ? (req.user.sub || req.user.id) : vendedorId;
     const tenantIds = await this.determinarTenantIds(req, sucursalId);
     return this.reportesService.obtenerReporteInventarioFifo(tenantIds, {
       serie,
@@ -265,6 +281,11 @@ export class ReportesController {
       rotacion,
       orden,
       busqueda,
+      periodo,
+      fechaDesde,
+      fechaHasta,
+      vendedorId: effectiveVendedorId,
+      canal,
     });
   }
 
@@ -279,11 +300,23 @@ export class ReportesController {
     @Query('sucursalId') sucursalId?: string,
     @Query('clienteBusqueda') clienteBusqueda?: string,
     @Query('estadoVista') estadoVista?: 'PENDIENTES' | 'ENTREGADOS' | 'TODOS',
+    @Query('periodo') periodo?: 'HOY' | 'SEMANAL' | 'MENSUAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 'ANUAL' | 'PERSONALIZADO',
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
+    @Query('vendedorId') vendedorId?: string,
+    @Query('canal') canal?: string,
   ) {
+    const userRole = req.user?.rol || req.user?.role;
+    const effectiveVendedorId = userRole === Rol.ROL_VENDEDOR ? (req.user.sub || req.user.id) : vendedorId;
     const tenantIds = await this.determinarTenantIds(req, sucursalId);
     return this.reportesService.obtenerReporteEntregasPendientes(tenantIds, {
       clienteBusqueda,
       estadoVista,
+      periodo,
+      fechaDesde,
+      fechaHasta,
+      vendedorId: effectiveVendedorId,
+      canal,
     });
   }
 
@@ -299,7 +332,7 @@ export class ReportesController {
     @Query('periodo') periodo?: 'HOY' | 'SEMANAL' | 'MENSUAL' | 'TRIMESTRAL' | 'SEMESTRAL' | 'ANUAL' | 'PERSONALIZADO',
     @Query('fechaDesde') fechaDesde?: string,
     @Query('fechaHasta') fechaHasta?: string,
-    @Query('canal') canal?: 'TODOS' | 'POS' | 'PEDIDOS',
+    @Query('canal') canal?: string,
     @Query('sucursalId') sucursalId?: string,
     @Query('vendedorId') vendedorId?: string,
     @Query('clienteId') clienteId?: string,
