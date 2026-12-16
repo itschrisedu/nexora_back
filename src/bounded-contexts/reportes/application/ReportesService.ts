@@ -3085,6 +3085,7 @@ export class ReportesService {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
+        timeZone: 'America/Guayaquil',
       });
 
       clientEntry.transacciones.push({
