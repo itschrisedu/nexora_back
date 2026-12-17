@@ -189,4 +189,88 @@ describe('Aislamiento Multi-Tenant de Niveles de Crédito (Scoring)', () => {
       NivelCredito.NIVEL_4,
     ]);
   });
+
+  it('getBusinessConfig aisla identidad, logo, firma y políticas entre Negocio A y Negocio B', async () => {
+    const { mockPrisma, mockEncryption } = buildMockDb();
+    const configsByTenant: Record<string, any> = {
+      'negocio-a-matriz': {
+        id: 'bc-a',
+        tenantId: 'negocio-a-matriz',
+        nombre: 'Calzados Negocio A',
+        ruc: 'enc-1801112223001',
+        logoUrl: 'https://cdn.test/logo-a.png',
+        primaryColor: '#DC2626',
+        firmaP12Path: '/uploads/firmas/negocio-a/firma.p12',
+        politicaDescuentoVenta: 'SOLO_ADMIN',
+        recargoParPos: 2.5,
+      },
+      'negocio-b-matriz': {
+        id: 'bc-b',
+        tenantId: 'negocio-b-matriz',
+        nombre: 'Calzados Negocio B',
+        ruc: 'enc-0000000000001',
+        logoUrl: null,
+        primaryColor: null,
+        firmaP12Path: null,
+        politicaDescuentoVenta: null,
+        recargoParPos: null,
+      },
+    };
+    mockPrisma.businessConfig = {
+      findUnique: jest.fn(async ({ where }: any) => configsByTenant[where.tenantId] || null),
+      findFirst: jest.fn(async () => configsByTenant['negocio-a-matriz']),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    };
+
+    const service = new ConfiguracionService(mockPrisma, mockEncryption, {} as any);
+
+    const cfgB: any = await service.getBusinessConfig('negocio-b-matriz');
+    const cfgSucA: any = await service.getBusinessConfig('negocio-a-sucursal');
+
+    // Negocio B NO hereda logo, color, firma, política ni recargo de Negocio A
+    expect(cfgB.logoUrl).toBeNull();
+    expect(cfgB.primaryColor).toBe('#0F172A');
+    expect(cfgB.tieneP12).toBe(false);
+    expect(cfgB.politicaDescuentoVenta).toBe('LIBRE');
+    expect(cfgB.recargoParPos).toBe(0);
+
+    // Sucursal de Negocio A SÍ hereda de su propia Matriz A
+    expect(cfgSucA.logoUrl).toBe('https://cdn.test/logo-a.png');
+    expect(cfgSucA.primaryColor).toBe('#DC2626');
+    expect(cfgSucA.tieneP12).toBe(true);
+    expect(cfgSucA.politicaDescuentoVenta).toBe('SOLO_ADMIN');
+    expect(cfgSucA.recargoParPos).toBe(2.5);
+  });
+
+  it('upsertBusinessConfig no propaga notificaciones, régimen ni landing visual a Negocio B', async () => {
+    const { mockPrisma, mockEncryption } = buildMockDb();
+    mockPrisma.tenant.findFirst = jest.fn().mockResolvedValue(null);
+    mockPrisma.tenant.update = jest.fn().mockResolvedValue({});
+    mockPrisma.businessConfig = {
+      findUnique: jest.fn().mockResolvedValue({ id: 'bc-a', tenantId: 'negocio-a-matriz', logoUrl: null }),
+      update: jest.fn().mockResolvedValue({ id: 'bc-a', tenantId: 'negocio-a-matriz' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    };
+
+    const service = new ConfiguracionService(mockPrisma, mockEncryption, {} as any);
+
+    await service.upsertBusinessConfig(
+      {
+        nombre: 'Calzados Negocio A',
+        ruc: '1801112223001',
+        direccion: 'Cevallos',
+        autoEmailHabilitado: false,
+        autoWhatsAppHabilitado: false,
+        heroTitulo: 'Título Exclusivo de A',
+      } as any,
+      'negocio-a-matriz',
+    );
+
+    // Cualquier updateMany debe restringirse únicamente a tenants de la organización A, jamás incluir Negocio B
+    for (const call of mockPrisma.businessConfig.updateMany.mock.calls) {
+      const arg = call[0];
+      expect(arg.where?.tenantId?.in).toBeDefined();
+      expect(arg.where.tenantId.in).not.toContain('negocio-b-matriz');
+    }
+  });
 });

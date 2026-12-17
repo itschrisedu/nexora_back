@@ -195,113 +195,57 @@ export class ConfiguracionService implements OnModuleInit {
     let config = await this.prisma.businessConfig.findUnique({ where: { tenantId: targetTenantId } });
     const tenant = await this.prisma.tenant.findUnique({ where: { id: targetTenantId } });
 
-    // Si es una sucursal y no tiene configuración propia, buscar si pertenece a un admin matriz
-    if (!config) {
-      const userInBranch = await this.prisma.user.findFirst({
+    // Resolver la configuración de la Matriz únicamente dentro de la MISMA organización
+    const { rootTenantId } = await resolveOrganizationContext(
+      this.prisma,
+      this.encryption,
+      targetTenantId,
+    );
+    let matrizConfig: any = null;
+    if (rootTenantId && rootTenantId !== targetTenantId) {
+      matrizConfig = await this.prisma.businessConfig?.findUnique?.({
+        where: { tenantId: rootTenantId },
+      });
+    }
+    if (!matrizConfig) {
+      const userInBranch = await this.prisma.user?.findFirst?.({
         where: { tenantId: targetTenantId, parentId: { not: null } },
         include: { parent: { include: { tenant: { include: { businessConfig: true } } } } },
       });
-      if (userInBranch?.parent?.tenant?.businessConfig) {
-        config = userInBranch.parent.tenant.businessConfig;
+      if (
+        userInBranch?.parent?.tenantId &&
+        userInBranch.parent.tenantId !== targetTenantId &&
+        userInBranch.parent?.tenant?.businessConfig
+      ) {
+        matrizConfig = userInBranch.parent.tenant.businessConfig;
       }
     }
 
-    // Herencia tributaria SRI: Si la sucursal no tiene firma propia o RUC, heredar de la Matriz Principal
-    let firmaInheritedPath = config?.firmaP12Path || null;
-    let firmaInheritedPassword = config?.firmaPasswordEnc || null;
-    let rucInherited = config?.ruc || null;
-    let razonSocialInherited = config?.sriRazonSocial || null;
-    let ambienteInherited = config?.sriAmbiente || '1';
-    let regimenInherited = config?.sriRegimen || 'RIMPE_POPULAR';
-
-    if (!firmaInheritedPath) {
-      // Buscar la configuración de la Matriz del admin general
-      const matrizUser = await this.prisma.user?.findFirst?.({
-        where: {
-          OR: [
-            { tenantId: targetTenantId, parentId: { not: null } },
-            { esAdminGeneral: true },
-          ],
-        },
-        include: { parent: { include: { tenant: { include: { businessConfig: true } } } } },
-      });
-      const matrizConfig = matrizUser?.parent?.tenant?.businessConfig || await this.prisma.businessConfig?.findFirst?.({
-        where: { firmaP12Path: { not: null } },
-      });
-
-      if (matrizConfig?.firmaP12Path) {
-        firmaInheritedPath = matrizConfig.firmaP12Path;
-        firmaInheritedPassword = matrizConfig.firmaPasswordEnc;
-        if (!rucInherited) rucInherited = matrizConfig.ruc;
-        if (!razonSocialInherited) razonSocialInherited = matrizConfig.sriRazonSocial;
-        ambienteInherited = matrizConfig.sriAmbiente || ambienteInherited;
-        regimenInherited = matrizConfig.sriRegimen || regimenInherited;
-      }
+    // Si es una sucursal y aún no tiene configuración propia, hereda la de su Matriz (nunca de otra empresa)
+    if (!config && matrizConfig) {
+      config = matrizConfig;
     }
 
-    // Herencia visual de marca (Logo y Color Primario): si la sucursal no tiene logo propio, heredar de la Matriz
-    let logoInherited = config?.logoUrl || null;
-    let primaryColorInherited = config?.primaryColor || null;
+    // Herencia intra-empresa desde la Matriz (firma .p12, marca y política comercial)
+    const firmaInheritedPath = config?.firmaP12Path || matrizConfig?.firmaP12Path || null;
+    const firmaInheritedPassword = config?.firmaP12Path
+      ? (config?.firmaPasswordEnc || null)
+      : (matrizConfig?.firmaP12Path ? (matrizConfig?.firmaPasswordEnc || null) : null);
+    const rucInherited = config?.ruc || (matrizConfig?.firmaP12Path ? matrizConfig?.ruc : null) || null;
+    const razonSocialInherited = config?.sriRazonSocial || (matrizConfig?.firmaP12Path ? matrizConfig?.sriRazonSocial : null) || null;
+    const ambienteInherited = config?.sriAmbiente || (matrizConfig?.firmaP12Path ? matrizConfig?.sriAmbiente : null) || '1';
+    const regimenInherited = config?.sriRegimen || (matrizConfig?.firmaP12Path ? matrizConfig?.sriRegimen : null) || 'RIMPE_POPULAR';
 
-    if (!logoInherited) {
-      const matrizUserForBranding = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            { tenantId: targetTenantId, parentId: { not: null } },
-            { esAdminGeneral: true },
-          ],
-        },
-        include: { parent: { include: { tenant: { include: { businessConfig: true } } } } },
-      });
-      const matrizBrandConfig = matrizUserForBranding?.parent?.tenant?.businessConfig || await this.prisma.businessConfig.findFirst({
-        where: { logoUrl: { not: null } },
-      });
-      if (matrizBrandConfig?.logoUrl) {
-        logoInherited = matrizBrandConfig.logoUrl;
-      }
-      if (!primaryColorInherited && matrizBrandConfig?.primaryColor) {
-        primaryColorInherited = matrizBrandConfig.primaryColor;
-      }
-    }
-
-    // Herencia comercial: si la sucursal no tiene política propia, hereda la de la Matriz
-    let politicaDescuentoInherited = (config as any)?.politicaDescuentoVenta || null;
-    if (!politicaDescuentoInherited) {
-      const matrizUserForPolicy = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            { tenantId: targetTenantId, parentId: { not: null } },
-            { esAdminGeneral: true },
-          ],
-        },
-        include: { parent: { include: { tenant: { include: { businessConfig: true } } } } },
-      });
-      const matrizPolicyConfig = matrizUserForPolicy?.parent?.tenant?.businessConfig;
-      if ((matrizPolicyConfig as any)?.politicaDescuentoVenta) {
-        politicaDescuentoInherited = (matrizPolicyConfig as any).politicaDescuentoVenta;
-      }
-    }
-
-    // Herencia comercial de recargo de venta por par en POS
-    let recargoParPosInherited = (config as any)?.recargoParPos !== undefined && (config as any)?.recargoParPos !== null
-      ? Number((config as any).recargoParPos)
-      : null;
-
-    if (recargoParPosInherited === null) {
-      const matrizUserForRecargo = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            { tenantId: targetTenantId, parentId: { not: null } },
-            { esAdminGeneral: true },
-          ],
-        },
-        include: { parent: { include: { tenant: { include: { businessConfig: true } } } } },
-      });
-      const matrizRecargoConfig = matrizUserForRecargo?.parent?.tenant?.businessConfig;
-      if ((matrizRecargoConfig as any)?.recargoParPos !== undefined && (matrizRecargoConfig as any)?.recargoParPos !== null) {
-        recargoParPosInherited = Number((matrizRecargoConfig as any).recargoParPos);
-      }
-    }
+    const logoInherited = config?.logoUrl || matrizConfig?.logoUrl || null;
+    const primaryColorInherited = config?.primaryColor || matrizConfig?.primaryColor || null;
+    const politicaDescuentoInherited =
+      (config as any)?.politicaDescuentoVenta || (matrizConfig as any)?.politicaDescuentoVenta || null;
+    const recargoParPosInherited =
+      (config as any)?.recargoParPos !== undefined && (config as any)?.recargoParPos !== null
+        ? Number((config as any).recargoParPos)
+        : ((matrizConfig as any)?.recargoParPos !== undefined && (matrizConfig as any)?.recargoParPos !== null
+            ? Number((matrizConfig as any).recargoParPos)
+            : null);
 
     const nombreNegocio = config?.nombre || tenant?.name || 'Local Comercial';
 
@@ -472,14 +416,21 @@ export class ConfiguracionService implements OnModuleInit {
       }
 
       if (dto.autoEmailHabilitado !== undefined || dto.autoWhatsAppHabilitado !== undefined || dto.sriRegimen !== undefined) {
-        await this.prisma.businessConfig.updateMany({
-          where: { tenant: { name: { not: 'NEXORA_SAAS_PLATFORM' } } },
-          data: {
-            ...(dto.autoEmailHabilitado !== undefined ? { autoEmailHabilitado: dto.autoEmailHabilitado } : {}),
-            ...(dto.autoWhatsAppHabilitado !== undefined ? { autoWhatsAppHabilitado: dto.autoWhatsAppHabilitado } : {}),
-            ...(dto.sriRegimen !== undefined ? { sriRegimen: dto.sriRegimen } : {}),
-          },
-        }).catch(() => null);
+        const { orgTenantIds } = await resolveOrganizationContext(
+          this.prisma,
+          this.encryption,
+          targetTenantId,
+        );
+        if (orgTenantIds.length > 1) {
+          await this.prisma.businessConfig.updateMany({
+            where: { tenantId: { in: orgTenantIds } },
+            data: {
+              ...(dto.autoEmailHabilitado !== undefined ? { autoEmailHabilitado: dto.autoEmailHabilitado } : {}),
+              ...(dto.autoWhatsAppHabilitado !== undefined ? { autoWhatsAppHabilitado: dto.autoWhatsAppHabilitado } : {}),
+              ...(dto.sriRegimen !== undefined ? { sriRegimen: dto.sriRegimen } : {}),
+            },
+          }).catch(() => null);
+        }
       }
 
       this.logger.log('Configuración del negocio actualizada');
@@ -535,35 +486,20 @@ export class ConfiguracionService implements OnModuleInit {
     if (Object.keys(visualFields).length === 0) return;
 
     try {
-      const sourceTenant = await this.prisma.tenant.findUnique({
-        where: { id: sourceTenantId },
-        include: { businessConfig: true, users: true },
+      const { orgTenantIds } = await resolveOrganizationContext(
+        this.prisma,
+        this.encryption,
+        sourceTenantId,
+      );
+      const siblingTenantIds = orgTenantIds.filter((id) => id !== sourceTenantId);
+      if (siblingTenantIds.length === 0) return;
+
+      const res = await this.prisma.businessConfig.updateMany({
+        where: { tenantId: { in: siblingTenantIds } },
+        data: visualFields,
       });
-      if (!sourceTenant || sourceTenant.name === 'NEXORA_SAAS_PLATFORM') return;
-
-      const sourceRuc = sourceTenant.businessConfig?.ruc;
-      const sourceUserIds = sourceTenant.users.map((u) => u.id);
-
-      const childConfigs = await this.prisma.businessConfig.findMany({
-        where: {
-          tenantId: { not: sourceTenantId },
-          tenant: {
-            name: { not: 'NEXORA_SAAS_PLATFORM' },
-            OR: [
-              { users: { some: { parentId: { in: sourceUserIds } } } },
-              ...(sourceRuc ? [{ businessConfig: { ruc: sourceRuc } }] : []),
-            ],
-          },
-        },
-        select: { id: true },
-      });
-
-      if (childConfigs.length > 0) {
-        await this.prisma.businessConfig.updateMany({
-          where: { id: { in: childConfigs.map((c) => c.id) } },
-          data: visualFields,
-        });
-        this.logger.log(`Campos visuales propagados a ${childConfigs.length} sucursal(es) de la misma empresa`);
+      if ((res as any)?.count > 0) {
+        this.logger.log(`Campos visuales propagados a ${(res as any).count} sucursal(es) de la misma empresa`);
       }
     } catch (err) {
       this.logger.warn('No se pudieron propagar campos visuales a sucursales hijas: ' + (err as any).message);
