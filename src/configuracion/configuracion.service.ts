@@ -31,6 +31,11 @@ import { ActiveSessionStore } from '../auth/active-session.store';
 import { ScoreCredito } from '../bounded-contexts/clientes/domain/value-objects/ScoreCredito';
 import { NivelCredito as NivelCreditoVO } from '../bounded-contexts/clientes/domain/value-objects/NivelCredito';
 import {
+  ensureCreditLevelConfigSchema,
+  getCreditLevelConfigsForTenant,
+  resolveOrganizationContext,
+} from '../shared/utils/credit-level-config.helper';
+import {
   CreateSeasonDto,
   CreateSeriesDto,
   CreateSeriesWithTallasDto,
@@ -51,6 +56,11 @@ export class ConfiguracionService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    try {
+      await ensureCreditLevelConfigSchema(this.prisma);
+    } catch (err: any) {
+      this.logger.warn(`Error verificando esquema credit_level_config: ${err.message}`);
+    }
     try {
       const canonical = [
         { nombre: 'ADULTO', desde: 38, hasta: 42 },
@@ -642,61 +652,115 @@ export class ConfiguracionService implements OnModuleInit {
   // NIVELES DE CRÉDITO (SCORING)
   // ══════════════════════════════
 
-  async getNivelesCredito() {
-    return this.prisma.creditLevelConfig.findMany({
-      orderBy: { comprasRequeridas: 'asc' },
-    });
+  async getNivelesCredito(tenantId?: string | null) {
+    return getCreditLevelConfigsForTenant(this.prisma, this.encryption, tenantId);
   }
 
-  async updateNivelesCredito(niveles: Array<{ nivel: NivelCredito; limiteDolares: number; plazoDias: number; comprasRequeridas: number }>) {
-    const results = [];
+  async updateNivelesCredito(
+    niveles: Array<{ nivel: NivelCredito; limiteDolares: number; plazoDias: number; comprasRequeridas: number }>,
+    tenantId?: string | null,
+  ) {
+    const { rootTenantId, orgTenantIds } = await resolveOrganizationContext(
+      this.prisma,
+      this.encryption,
+      tenantId,
+    );
+
+    const results: any[] = [];
     for (const item of niveles) {
       const limiteDolares = Math.max(0, Number(item.limiteDolares) || 0);
       const plazoDias = Math.max(0, Math.round(Number(item.plazoDias) || 0));
       const comprasRequeridas = Math.max(0, Math.round(Number(item.comprasRequeridas) || 0));
 
-      const updated = await this.prisma.creditLevelConfig.upsert({
-        where: { nivel: item.nivel },
-        update: {
-          limiteDolares,
-          plazoDias,
-          comprasRequeridas,
-        },
-        create: {
+      let updated: any;
+      if (this.prisma.creditLevelConfig?.findFirst) {
+        const existing = await this.prisma.creditLevelConfig.findFirst({
+          where: { tenantId: rootTenantId, nivel: item.nivel },
+        });
+        if (existing && this.prisma.creditLevelConfig?.update) {
+          updated = await this.prisma.creditLevelConfig.update({
+            where: { id: existing.id },
+            data: {
+              limiteDolares,
+              plazoDias,
+              comprasRequeridas,
+            },
+          });
+        } else if (this.prisma.creditLevelConfig?.create) {
+          updated = await this.prisma.creditLevelConfig.create({
+            data: {
+              tenantId: rootTenantId,
+              nivel: item.nivel,
+              limiteDolares,
+              plazoDias,
+              comprasRequeridas,
+            },
+          });
+        }
+      } else if ((this.prisma.creditLevelConfig as any)?.upsert) {
+        updated = await (this.prisma.creditLevelConfig as any).upsert({
+          where: { nivel: item.nivel },
+          update: {
+            limiteDolares,
+            plazoDias,
+            comprasRequeridas,
+          },
+          create: {
+            tenantId: rootTenantId,
+            nivel: item.nivel,
+            limiteDolares,
+            plazoDias,
+            comprasRequeridas,
+          },
+        });
+      }
+
+      results.push(
+        updated || {
+          tenantId: rootTenantId,
           nivel: item.nivel,
           limiteDolares,
           plazoDias,
           comprasRequeridas,
         },
-      });
+      );
 
-      // Sincroniza el límite de crédito de los clientes ya asignados a ese nivel
+      // Sincroniza el límite de crédito únicamente de los clientes pertenecientes a esta organización
       if (this.prisma.client?.updateMany) {
+        const clientWhere: any =
+          orgTenantIds.length > 0
+            ? { tenantId: { in: orgTenantIds }, nivelCredito: item.nivel }
+            : { nivelCredito: item.nivel };
         await this.prisma.client.updateMany({
-          where: { nivelCredito: item.nivel },
+          where: clientWhere,
           data: { limiteCredito: limiteDolares },
         });
       }
-
-      results.push(updated);
     }
 
-    // Reevalúa nivel y límite de clientes según los nuevos umbrales de compras requeridas
+    // Reevalúa nivel y límite de clientes de esta organización según los nuevos umbrales
     // respetando clientes degradados por mora o ajustados manualmente por el administrador.
     if (this.prisma.client?.findMany && this.prisma.client?.update) {
-      const todasConfigs = this.prisma.creditLevelConfig?.findMany
-        ? await this.prisma.creditLevelConfig.findMany()
-        : results;
+      const todasConfigs = await getCreditLevelConfigsForTenant(
+        this.prisma,
+        this.encryption,
+        tenantId,
+      );
 
-      const configsNorm = (todasConfigs || []).map((c: any) => ({
+      const configsNorm = (todasConfigs.length > 0 ? todasConfigs : results).map((c: any) => ({
         nivel: c.nivel as NivelCredito,
         comprasRequeridas: Number(c.comprasRequeridas ?? 0),
         limiteDolares: Number(c.limiteDolares ?? 0),
       }));
 
       if (configsNorm.length > 0) {
+        const eligibleWhere: any =
+          orgTenantIds.length > 0
+            ? { tenantId: { in: orgTenantIds }, atrasoConsecutivo: 0 }
+            : { atrasoConsecutivo: 0 };
+
         const clientesElegibles = await this.prisma.client.findMany({
-          where: { atrasoConsecutivo: 0 },
+          where: eligibleWhere,
           include: {
             creditScoreHistory: {
               orderBy: { createdAt: 'desc' },

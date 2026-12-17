@@ -1,8 +1,10 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { IClienteRepository } from '../../domain/IClienteRepository';
 import { RegistrarAtrasoCommand } from './RegistrarAtraso.command';
 import { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.service';
 import { EventBus } from '../../../../shared/infrastructure/event-bus/event-bus.service';
+import { EncryptionService } from '../../../../shared/infrastructure/encryption/encryption.service';
+import { getCreditLevelConfigsForClient } from '../../../../shared/utils/credit-level-config.helper';
 
 @Injectable()
 export class RegistrarAtrasoHandler {
@@ -11,6 +13,7 @@ export class RegistrarAtrasoHandler {
     private readonly clienteRepository: IClienteRepository,
     private readonly prisma: PrismaService,
     private readonly eventBus: EventBus,
+    @Optional() private readonly encryption?: EncryptionService,
   ) {}
 
   async execute(command: RegistrarAtrasoCommand): Promise<void> {
@@ -19,7 +22,11 @@ export class RegistrarAtrasoHandler {
       throw new NotFoundException(`El cliente con ID "${command.clienteId}" no existe`);
     }
 
-    const configs = await this.prisma.creditLevelConfig.findMany();
+    const configs = await getCreditLevelConfigsForClient(
+      this.prisma,
+      this.encryption,
+      command.clienteId,
+    );
     const nivelAnterior = cliente.nivelCredito.value;
 
     cliente.registrarAtraso(

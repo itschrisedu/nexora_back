@@ -79,15 +79,19 @@ export class ConfiguracionController {
 
   @Get('niveles-credito')
   @Roles(Rol.ROL_ADMIN, Rol.ROL_SUPER_ADMIN, Rol.ROL_VENDEDOR)
-  async getNivelesCredito() {
-    return this.configuracionService.getNivelesCredito();
+  async getNivelesCredito(@Req() req: any, @Query('tenantId') queryTenantId?: string) {
+    const isSuperAdmin = req.user?.rol === Rol.ROL_SUPER_ADMIN;
+    const targetTenantId = isSuperAdmin ? (queryTenantId || null) : req.user?.tenantId;
+    return this.configuracionService.getNivelesCredito(targetTenantId);
   }
 
   @Put('niveles-credito')
   @Roles(Rol.ROL_ADMIN, Rol.ROL_SUPER_ADMIN)
-  async updateNivelesCredito(@Body() body: any) {
+  async updateNivelesCredito(@Body() body: any, @Req() req: any, @Query('tenantId') queryTenantId?: string) {
+    const isSuperAdmin = req.user?.rol === Rol.ROL_SUPER_ADMIN;
+    const targetTenantId = isSuperAdmin ? (queryTenantId || null) : req.user?.tenantId;
     const niveles = Array.isArray(body) ? body : body.niveles;
-    return this.configuracionService.updateNivelesCredito(niveles);
+    return this.configuracionService.updateNivelesCredito(niveles, targetTenantId);
   }
 
   // ══════════════════════════════

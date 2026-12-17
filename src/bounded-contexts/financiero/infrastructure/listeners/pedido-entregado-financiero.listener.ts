@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.service';
 import { ICobroRepository } from '../../domain/ICobroRepository';
@@ -7,6 +7,8 @@ import { Money } from '../../../../shared/domain/Money';
 import { PdfGeneratorService } from '../pdf/pdf-generator.service';
 import { EventBus } from '../../../../shared/infrastructure/event-bus/event-bus.service';
 import { NotaVentaGeneradaEvent } from '../../domain/events/FinancieroEvents';
+import { EncryptionService } from '../../../../shared/infrastructure/encryption/encryption.service';
+import { getCreditLevelConfigForNivel } from '../../../../shared/utils/credit-level-config.helper';
 
 @Injectable()
 export class PedidoEntregadoFinancieroListener {
@@ -17,6 +19,7 @@ export class PedidoEntregadoFinancieroListener {
     @Inject('ICobroRepository') private readonly cobroRepo: ICobroRepository,
     private readonly pdfService: PdfGeneratorService,
     private readonly eventBus: EventBus,
+    @Optional() private readonly encryption?: EncryptionService,
   ) {}
 
   @OnEvent('PedidoEntregado')
@@ -203,9 +206,12 @@ export class PedidoEntregadoFinancieroListener {
 
       let plazoDias = 30;
       if (cliente?.nivelCredito && cliente.nivelCredito !== 'SIN_CREDITO') {
-        const configNivel = await this.prisma.creditLevelConfig.findUnique({
-          where: { nivel: cliente.nivelCredito },
-        });
+        const configNivel = await getCreditLevelConfigForNivel(
+          this.prisma,
+          this.encryption,
+          cliente.nivelCredito,
+          cliente.tenantId || tenantId,
+        );
         if (configNivel && configNivel.plazoDias > 0) {
           plazoDias = configNivel.plazoDias;
         }

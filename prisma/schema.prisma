@@ -109,6 +109,7 @@ model Tenant {
   empresasTransporte  EmpresaTransporte[]
   campanasPromociones CampanaPromocion[]
   subscriptionPayments SubscriptionPayment[]
+  creditLevelConfigs  CreditLevelConfig[]
 
   @@map("tenants")
 }
@@ -518,12 +519,15 @@ model CreditScoreHistory {
 
 model CreditLevelConfig {
   id                String       @id @default(uuid())
-  nivel             NivelCredito @unique
+  tenantId          String?
+  nivel             NivelCredito
   comprasRequeridas Int
   limiteDolares     Decimal      @db.Decimal(10, 2)
   plazoDias         Int
   updatedAt         DateTime     @updatedAt
+  tenant            Tenant?      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@unique([tenantId, nivel])
   @@map("credit_level_config")
 }
 

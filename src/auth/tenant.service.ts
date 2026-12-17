@@ -5,6 +5,7 @@ import * as bcrypt from 'bcryptjs';
 import { Rol, PlanTipo, EstadoSuscripcion } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { ActiveSessionStore } from './active-session.store';
+import { seedDefaultCreditLevelsForTenant } from '../shared/utils/credit-level-config.helper';
 
 export const PLAN_DEFAULTS: Record<PlanTipo, { maxSucursales: number; maxUsuarios: number; precioMensual: number; name: string }> = {
   PLAN_BASICO: {
@@ -325,6 +326,9 @@ export class TenantService {
           direccion: 'Ecuador',
         },
       });
+
+      // Inicializar escala de scoring limpia por negocio (Sin Crédito = 0)
+      await seedDefaultCreditLevelsForTenant(tx, tenant.id);
 
       return { tenant, admin };
     });

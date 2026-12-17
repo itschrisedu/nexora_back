@@ -34,6 +34,18 @@ async function main() {
     await prisma.$executeRawUnsafe(
       'ALTER TABLE "business_configs" ADD COLUMN IF NOT EXISTS "sriRazonSocial" TEXT;'
     );
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "credit_level_config" ADD COLUMN IF NOT EXISTS "tenantId" TEXT;'
+    );
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "credit_level_config" DROP CONSTRAINT IF EXISTS "credit_level_config_nivel_key";'
+    );
+    await prisma.$executeRawUnsafe(
+      'DROP INDEX IF EXISTS "credit_level_config_nivel_key";'
+    );
+    await prisma.$executeRawUnsafe(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "credit_level_config_tenantId_nivel_key" ON "credit_level_config"("tenantId", "nivel");'
+    );
   } catch (e) {}
 
   // ══════════════════════════════
@@ -118,21 +130,22 @@ async function main() {
   }
   console.log('✅ Series y Tallas de Calzado listas');
 
-  // NIVELES DE CRÉDITO
+  // NIVELES DE CRÉDITO BASE (Solo inserta si la tabla está vacía, nunca sobrescribe configuraciones de negocios)
   const creditLevels = [
-    { nivel: NivelCredito.SIN_CREDITO, comprasRequeridas: 10, limiteDolares: 0,    plazoDias: 0 },
+    { nivel: NivelCredito.SIN_CREDITO, comprasRequeridas: 0,  limiteDolares: 0,    plazoDias: 0 },
     { nivel: NivelCredito.NIVEL_1,     comprasRequeridas: 15, limiteDolares: 300,  plazoDias: 15 },
     { nivel: NivelCredito.NIVEL_2,     comprasRequeridas: 25, limiteDolares: 700,  plazoDias: 30 },
     { nivel: NivelCredito.NIVEL_3,     comprasRequeridas: 40, limiteDolares: 1500, plazoDias: 30 },
     { nivel: NivelCredito.NIVEL_4,     comprasRequeridas: 60, limiteDolares: 3000, plazoDias: 45 },
   ];
 
-  for (const level of creditLevels) {
-    await prisma.creditLevelConfig.upsert({
-      where: { nivel: level.nivel },
-      update: level,
-      create: level,
-    });
+  const existingLevelsCount = await prisma.creditLevelConfig.count();
+  if (existingLevelsCount === 0) {
+    for (const level of creditLevels) {
+      await prisma.creditLevelConfig.create({
+        data: { ...level, tenantId: null },
+      });
+    }
   }
   console.log('✅ Niveles de Crédito listos');
 
@@ -266,6 +279,17 @@ async function main() {
     let tenant = await prisma.tenant.findFirst({ where: { name: n.nombre } });
     if (!tenant) {
       tenant = await prisma.tenant.create({ data: { name: n.nombre } });
+    }
+
+    for (const level of creditLevels) {
+      const existingTenantLevel = await prisma.creditLevelConfig.findFirst({
+        where: { tenantId: tenant.id, nivel: level.nivel },
+      });
+      if (!existingTenantLevel) {
+        await prisma.creditLevelConfig.create({
+          data: { ...level, tenantId: tenant.id },
+        });
+      }
     }
 
     await prisma.businessConfig.upsert({

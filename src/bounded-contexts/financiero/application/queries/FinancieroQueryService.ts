@@ -3,6 +3,7 @@ import { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.s
 import { EncryptionService } from '../../../../shared/infrastructure/encryption/encryption.service';
 import { CobroEstado, DeudaEstado } from '@prisma/client';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { getCreditLevelConfigForNivel } from '../../../../shared/utils/credit-level-config.helper';
 
 @Injectable()
 export class FinancieroQueryService {
@@ -85,19 +86,22 @@ export class FinancieroQueryService {
   }
 
   private async resolverPlazoDiasCliente(clientId?: string | null): Promise<number> {
-    if (!clientId || !this.prisma.client?.findUnique || !this.prisma.creditLevelConfig?.findUnique) {
+    if (!clientId || !this.prisma.client?.findUnique || !this.prisma.creditLevelConfig) {
       return 30;
     }
     const client = await this.prisma.client.findUnique({
       where: { id: clientId },
-      select: { nivelCredito: true },
+      select: { nivelCredito: true, tenantId: true },
     });
     if (!client?.nivelCredito || client.nivelCredito === 'SIN_CREDITO') {
       return 30;
     }
-    const configNivel = await this.prisma.creditLevelConfig.findUnique({
-      where: { nivel: client.nivelCredito },
-    });
+    const configNivel = await getCreditLevelConfigForNivel(
+      this.prisma,
+      this.encryptionService,
+      client.nivelCredito,
+      client.tenantId,
+    );
     return configNivel && configNivel.plazoDias > 0 ? configNivel.plazoDias : 30;
   }
 

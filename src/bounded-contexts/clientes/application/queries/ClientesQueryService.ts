@@ -3,6 +3,7 @@ import { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.s
 import { EncryptionService } from '../../../../shared/infrastructure/encryption/encryption.service';
 import { NivelCredito as PrismaNivelCredito } from '@prisma/client';
 import { ScoreCredito } from '../../domain/value-objects/ScoreCredito';
+import { getCreditLevelConfigForNivel } from '../../../../shared/utils/credit-level-config.helper';
 
 @Injectable()
 export class ClientesQueryService {
@@ -11,12 +12,15 @@ export class ClientesQueryService {
     private readonly encryptionService: EncryptionService,
   ) {}
 
-  private async obtenerMetaComprasVip(): Promise<number> {
-    if (!this.prisma.creditLevelConfig?.findUnique) return 60;
+  private async obtenerMetaComprasVip(tenantId?: string | null): Promise<number> {
+    if (!this.prisma.creditLevelConfig) return 60;
     try {
-      const conf = await this.prisma.creditLevelConfig.findUnique({
-        where: { nivel: PrismaNivelCredito.NIVEL_4 },
-      });
+      const conf = await getCreditLevelConfigForNivel(
+        this.prisma,
+        this.encryptionService,
+        PrismaNivelCredito.NIVEL_4,
+        tenantId,
+      );
       const val = Number((conf as any)?.comprasRequeridas ?? 0);
       return val > 0 ? val : 60;
     } catch {
@@ -34,7 +38,7 @@ export class ClientesQueryService {
       throw new NotFoundException(`Cliente con ID "${id}" no encontrado`);
     }
 
-    const metaComprasVip = await this.obtenerMetaComprasVip();
+    const metaComprasVip = await this.obtenerMetaComprasVip(client.tenantId);
     return this.formatCliente(client, metaComprasVip);
   }
 
@@ -113,7 +117,7 @@ export class ClientesQueryService {
         include: { tenant: { select: { id: true, name: true } } },
         orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }],
       }),
-      this.obtenerMetaComprasVip(),
+      this.obtenerMetaComprasVip(tenantId),
     ]);
 
     const formatted = clients.map((c) => this.formatCliente(c, metaComprasVip));
@@ -192,10 +196,13 @@ export class ClientesQueryService {
     const limiteTotal = Number(client.limiteCredito);
     const limiteDisponible = Math.max(0, limiteTotal - creditoUtilizado);
 
-    // Obtener configuración del nivel del cliente
-    const configNivel = await this.prisma.creditLevelConfig.findUnique({
-      where: { nivel: client.nivelCredito },
-    });
+    // Obtener configuración del nivel del cliente para su negocio
+    const configNivel = await getCreditLevelConfigForNivel(
+      this.prisma,
+      this.encryptionService,
+      client.nivelCredito,
+      client.tenantId,
+    );
 
     const plazoDias = configNivel ? configNivel.plazoDias : 0;
 
