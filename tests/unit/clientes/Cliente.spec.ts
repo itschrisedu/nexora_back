@@ -268,5 +268,26 @@ describe('Cliente scoring and credit limits tests', () => {
       expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_4);
       expect(cliente.limiteCredito.amount).toBe(5000);
     });
+
+    it('debe respetar comprasRequeridas personalizadas aunque NIVEL_1 sea menor que el valor base de SIN_CREDITO (10)', () => {
+      const configsPersonalizadas = [
+        { nivel: PrismaNivelCredito.SIN_CREDITO, comprasRequeridas: 10, limiteDolares: 0 },
+        { nivel: PrismaNivelCredito.NIVEL_1, comprasRequeridas: 3, limiteDolares: 300 },
+        { nivel: PrismaNivelCredito.NIVEL_2, comprasRequeridas: 6, limiteDolares: 700 },
+        { nivel: PrismaNivelCredito.NIVEL_3, comprasRequeridas: 10, limiteDolares: 1500 },
+        { nivel: PrismaNivelCredito.NIVEL_4, comprasRequeridas: 20, limiteDolares: 3000 },
+      ];
+
+      for (let i = 0; i < 3; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsPersonalizadas);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_1);
+
+      for (let i = 3; i < 10; i++) {
+        cliente.registrarCompraCompletada(Money.create(50), false, configsPersonalizadas);
+      }
+      expect(cliente.nivelCredito.value).toBe(PrismaNivelCredito.NIVEL_3);
+      expect(ScoreCredito.calcularPuntajePonderado(20, 20, 0, 20)).toBe(100);
+    });
   });
 });

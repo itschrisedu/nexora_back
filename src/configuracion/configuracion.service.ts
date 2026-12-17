@@ -28,6 +28,8 @@ import * as bcrypt from 'bcryptjs';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { ActiveSessionStore } from '../auth/active-session.store';
+import { ScoreCredito } from '../bounded-contexts/clientes/domain/value-objects/ScoreCredito';
+import { NivelCredito as NivelCreditoVO } from '../bounded-contexts/clientes/domain/value-objects/NivelCredito';
 import {
   CreateSeasonDto,
   CreateSeriesDto,
@@ -678,6 +680,58 @@ export class ConfiguracionService implements OnModuleInit {
 
       results.push(updated);
     }
+
+    // Reevalúa nivel y límite de clientes según los nuevos umbrales de compras requeridas
+    // respetando clientes degradados por mora o ajustados manualmente por el administrador.
+    if (this.prisma.client?.findMany && this.prisma.client?.update) {
+      const todasConfigs = this.prisma.creditLevelConfig?.findMany
+        ? await this.prisma.creditLevelConfig.findMany()
+        : results;
+
+      const configsNorm = (todasConfigs || []).map((c: any) => ({
+        nivel: c.nivel as NivelCredito,
+        comprasRequeridas: Number(c.comprasRequeridas ?? 0),
+        limiteDolares: Number(c.limiteDolares ?? 0),
+      }));
+
+      if (configsNorm.length > 0) {
+        const clientesElegibles = await this.prisma.client.findMany({
+          where: { atrasoConsecutivo: 0 },
+          include: {
+            creditScoreHistory: {
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              select: { motivo: true },
+            },
+          },
+        });
+
+        for (const cli of clientesElegibles) {
+          const ultimoMotivo = cli.creditScoreHistory?.[0]?.motivo;
+          if (ultimoMotivo === 'AJUSTE_MANUAL') continue;
+
+          const scoreObj = ScoreCredito.create(
+            Number(cli.totalCompras ?? 0),
+            Number(cli.comprasSinAtraso ?? 0),
+            Number(cli.atrasoConsecutivo ?? 0),
+            NivelCreditoVO.create(cli.nivelCredito),
+          );
+          const nivelElegible = scoreObj.calcularNivelElegible(configsNorm);
+
+          if (nivelElegible.value !== cli.nivelCredito) {
+            const confNivel = configsNorm.find((c) => c.nivel === nivelElegible.value);
+            await this.prisma.client.update({
+              where: { id: cli.id },
+              data: {
+                nivelCredito: nivelElegible.value,
+                limiteCredito: confNivel ? confNivel.limiteDolares : 0,
+              },
+            });
+          }
+        }
+      }
+    }
+
     return results;
   }
 

@@ -346,5 +346,47 @@ describe('ConfiguracionService — Pruebas Unitarias', () => {
         data: { limiteCredito: 5000 },
       });
     });
+
+    it('debe reevaluar nivelCredito y limiteCredito de clientes automáticos cuando cambia comprasRequeridas', async () => {
+      const configsNuevas = [
+        { nivel: 'SIN_CREDITO', comprasRequeridas: 10, limiteDolares: 0, plazoDias: 0 },
+        { nivel: 'NIVEL_1', comprasRequeridas: 5, limiteDolares: 300, plazoDias: 15 },
+        { nivel: 'NIVEL_4', comprasRequeridas: 20, limiteDolares: 5000, plazoDias: 45 },
+      ];
+      mockPrisma.creditLevelConfig = {
+        upsert: jest.fn().mockImplementation(async ({ create }) => create),
+        findMany: jest.fn().mockResolvedValue(configsNuevas),
+      };
+      mockPrisma.client = {
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'cli-auto',
+            nivelCredito: 'SIN_CREDITO',
+            totalCompras: 6,
+            comprasSinAtraso: 6,
+            atrasoConsecutivo: 0,
+            creditScoreHistory: [],
+          },
+          {
+            id: 'cli-manual',
+            nivelCredito: 'NIVEL_4',
+            totalCompras: 0,
+            comprasSinAtraso: 0,
+            atrasoConsecutivo: 0,
+            creditScoreHistory: [{ motivo: 'AJUSTE_MANUAL' }],
+          },
+        ]),
+        update: jest.fn().mockResolvedValue({}),
+      };
+
+      await service.updateNivelesCredito(configsNuevas as any);
+
+      expect(mockPrisma.client.update).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.client.update).toHaveBeenCalledWith({
+        where: { id: 'cli-auto' },
+        data: { nivelCredito: 'NIVEL_1', limiteCredito: 300 },
+      });
+    });
   });
 });

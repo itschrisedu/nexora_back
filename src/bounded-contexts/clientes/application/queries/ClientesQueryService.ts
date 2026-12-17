@@ -11,6 +11,19 @@ export class ClientesQueryService {
     private readonly encryptionService: EncryptionService,
   ) {}
 
+  private async obtenerMetaComprasVip(): Promise<number> {
+    if (!this.prisma.creditLevelConfig?.findUnique) return 60;
+    try {
+      const conf = await this.prisma.creditLevelConfig.findUnique({
+        where: { nivel: PrismaNivelCredito.NIVEL_4 },
+      });
+      const val = Number((conf as any)?.comprasRequeridas ?? 0);
+      return val > 0 ? val : 60;
+    } catch {
+      return 60;
+    }
+  }
+
   async obtenerCliente(id: string) {
     const client = await this.prisma.client.findUnique({
       where: { id },
@@ -21,7 +34,8 @@ export class ClientesQueryService {
       throw new NotFoundException(`Cliente con ID "${id}" no encontrado`);
     }
 
-    return this.formatCliente(client);
+    const metaComprasVip = await this.obtenerMetaComprasVip();
+    return this.formatCliente(client, metaComprasVip);
   }
 
   private async getOrganizationTenantIds(tenantId: string): Promise<string[]> {
@@ -93,13 +107,16 @@ export class ClientesQueryService {
       where.activo = filtros.activo;
     }
 
-    const clients = await this.prisma.client.findMany({
-      where,
-      include: { tenant: { select: { id: true, name: true } } },
-      orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }],
-    });
+    const [clients, metaComprasVip] = await Promise.all([
+      this.prisma.client.findMany({
+        where,
+        include: { tenant: { select: { id: true, name: true } } },
+        orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }],
+      }),
+      this.obtenerMetaComprasVip(),
+    ]);
 
-    const formatted = clients.map((c) => this.formatCliente(c));
+    const formatted = clients.map((c) => this.formatCliente(c, metaComprasVip));
 
     if (!searchTerm) {
       return formatted;
@@ -220,7 +237,7 @@ export class ClientesQueryService {
 
   // ── Mapeador interno para descifrado ─────────
 
-  private formatCliente(record: any) {
+  private formatCliente(record: any, metaComprasVip = 60) {
     let rucDescifrado: string | null = null;
     let cedulaDescifrada: string | null = null;
 
@@ -253,6 +270,7 @@ export class ClientesQueryService {
       comprasPuntuales,
       totalCompras,
       atrasoConsecutivo,
+      metaComprasVip,
     );
 
     return {

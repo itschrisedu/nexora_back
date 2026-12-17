@@ -45,8 +45,11 @@ export class ScoreCredito extends ValueObject<ScoreCreditoProps> {
   }
 
   calcularNivelElegible(configs: { nivel: PrismaNivelCredito; comprasRequeridas: number }[]): NivelCredito {
-    // Ordenar configuraciones de mayor a menor compras requeridas
-    const sorted = [...configs].sort((a, b) => b.comprasRequeridas - a.comprasRequeridas);
+    // Evaluar únicamente los niveles con crédito habilitado (NIVEL_1..NIVEL_4)
+    // de mayor a menor compras requeridas para que SIN_CREDITO nunca bloquee un nivel menor.
+    const sorted = [...configs]
+      .filter((c) => c.nivel !== PrismaNivelCredito.SIN_CREDITO)
+      .sort((a, b) => b.comprasRequeridas - a.comprasRequeridas);
 
     for (const conf of sorted) {
       if (
@@ -75,6 +78,7 @@ export class ScoreCredito extends ValueObject<ScoreCreditoProps> {
     comprasPuntuales: number,
     totalCompras: number,
     atrasosConsecutivos: number,
+    metaComprasVip = 60,
   ): number {
     const ct = Math.max(0, totalCompras);
     if (ct === 0) {
@@ -83,9 +87,10 @@ export class ScoreCredito extends ValueObject<ScoreCreditoProps> {
 
     const cp = Math.min(ct, Math.max(0, comprasPuntuales));
     const ac = Math.max(0, atrasosConsecutivos);
+    const metaVolumen = metaComprasVip > 0 ? metaComprasVip : 60;
 
     const puntualidadP = (cp / Math.max(1, ct)) * 100;
-    const volumenV = Math.min(100, (ct / 60) * 100);
+    const volumenV = Math.min(100, (ct / metaVolumen) * 100);
     const cumplimientoF = Math.max(0, 100 - ac * 50);
 
     const score = 0.5 * puntualidadP + 0.3 * volumenV + 0.2 * cumplimientoF;
